@@ -27,6 +27,11 @@ A weight-update to a real TFLite sensor model produces a **475-byte patch** inst
 of a **67 KB re-flash**. The entire update, verification, and slot flip runs in
 under a second on a simulated flash image.
 
+This run used positional chunks, PatchGen's default when it was recorded.
+PatchGen now writes the COPY/ADD format: for the models in `examples/modelgen/`
+that is a 482-byte patch, against 475 bytes with `--format positional`
+(`python3 cli/tinymldelta_patchgen.py examples/modelgen/base.tflite examples/modelgen/target.tflite patch.tmd`).
+
 ```
 [run_demo] Patch size       :      475 bytes
 [run_demo] Base model size  :    67440 bytes
@@ -84,7 +89,8 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
 
 - TensorFlow Lite Micro models
 - POSIX / macOS simulated flash environment
-- CRC32 per-chunk integrity
+- CRC-32 over the whole patch, checked before anything is written, plus base
+  and target digests
 - A/B slot atomic updates
 - Power-loss safety: the running model's slot is never written, the slot flips
   only after the new one passes the target digest check (skipped only by
@@ -93,18 +99,16 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
 - Arduino UNO Q (STM32U585 + Zephyr)
 - STM32L4 bare-metal port, tested on a SensorTile (STM32L476JG), in [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md)
 - Edge Impulse SDK integration (external model loading)
-- RAW, RLE, and LZ4 chunk encoding (LZ4 via `--lz4`; device needs `TMD_FEAT_LZ4TINY`)
-- **COPY/ADD structure-aware patches**: the COPY/ADD format (`--format copyadd`)
-  with RAW, RLE or LZ4 ADD payloads and a whole-patch CRC, or old COPY/ADD
-  (`--copy-add`) with RAW payloads; the device needs `TMD_FEAT_COPYADD`. They
-  are robust to serialization offset shifts and model growth (architecture
-  updates), and built with erase-first, whole-block writes, so they work on NOR
-  flash. A NOR-flash device builds with `TMD_FEAT_LEGACY_CHUNKS=0`, which
-  compiles the positional path out and rejects positional patches before writing
-  anything (1,892 B of code on Cortex-M4, 2,140 B with LZ4;
-  `tests/size/measure_size.sh`). PatchGen still writes positional patches by
-  default; the COPY/ADD format becomes the default in the next step of the
-  roadmap.
+- **COPY/ADD structure-aware patches** (the default format): COPY
+  records reuse runs of the base, and ADD records carry new bytes as RAW, RLE or
+  LZ4 (LZ4 via `--lz4`; device needs `TMD_FEAT_LZ4TINY`). They are robust to
+  serialization offset shifts and model growth (architecture updates), and built
+  with erase-first, whole-block writes, so they work on NOR flash. The default
+  core build is 1,396 B of code on Cortex-M4, or 1,668 B with LZ4
+  (`tests/size/measure_size.sh`).
+- Positional patches (`--format positional`) for RAM-like storage, in a core
+  built with `TMD_FEAT_LEGACY_CHUNKS=1`; other builds reject them before writing
+  anything
 - Base-slot digest verification (`TMD_FEAT_VERIFY_BASE`, default on)
 - Target digest check of the built slot before the flip
 - **Opt-in patch authenticity** (`TMD_FEAT_VERIFY_SIG`) via a pluggable,
@@ -237,25 +241,24 @@ python3 run_demo.py        # train → update → infer
 
 ## Wire format
 
-This section describes positional chunks, which PatchGen writes by default.
-[docs/wire-format.md](docs/wire-format.md) specifies every body. The COPY/ADD
-format has varint COPY/ADD records, compressed ADD payloads and a whole-patch
-CRC; PatchGen writes it with `--format copyadd`, and the device core applies it
-when built with `TMD_FEAT_COPYADD=1`.
+PatchGen writes the COPY/ADD format by default, and the device core applies it.
+[docs/wire-format.md](docs/wire-format.md) specifies it, together with
+positional chunks (`--format positional`, applied only by a core built with
+`TMD_FEAT_LEGACY_CHUNKS=1`).
 
 ### Patch header (`tmd_hdr_t`, packed, little-endian)
 
 ```c
 typedef struct __attribute__((packed)) {
     uint8_t  v;               // format version: 1
-    uint8_t  algo;            // 0=NONE, 1=CRC32, 2=SHA256, 3=CMAC
-    uint16_t chunks_n;        // number of diff chunks
+    uint8_t  algo;            // 1=CRC32; 0=NONE, positional chunks only
+    uint16_t chunks_n;        // number of records (positional: chunks)
     uint32_t base_len;        // expected base model size
     uint32_t target_len;      // expected target model size
     uint8_t  base_chk[32];    // integrity digest of base
     uint8_t  target_chk[32];  // integrity digest of target
     uint16_t meta_len;        // bytes of metadata TLVs that follow
-    uint16_t flags;
+    uint16_t flags;           // 0x0003: COPY/ADD records; 0: positional chunks
 } tmd_hdr_t;
 ```
 
@@ -278,16 +281,17 @@ typedef struct __attribute__((packed)) {
 > logic ships today in the reference example; moving it into the core guardrail is
 > a roadmap item.
 
-### Chunk header (`tmd_chunk_hdr_t`)
+### COPY/ADD records
 
-```c
-typedef struct __attribute__((packed)) {
-    uint32_t off;      // byte offset into the model
-    uint16_t len;      // payload length in bytes
-    uint8_t  enc;      // 0 = RAW, 1 = RLE
-    uint8_t  has_crc;  // 1 = CRC32 appended after payload
-} tmd_chunk_hdr_t;
-```
+After the TLVs come `chunks_n` records, then a CRC-32 of every byte before it.
+The core builds the target in order, from an erased slot:
+
+| Record | Layout | Appends |
+|--------|--------|---------|
+| COPY | `0x01`, varint `src_off`, varint `len` | `len` bytes of the base, from `src_off` |
+| ADD | `0x00`, `enc` u8, varint `enc_len`, `data` | `data` decoded as RAW (0), RLE (1) or LZ4 (2) |
+
+A varint is unsigned LEB128, at most 5 bytes.
 
 ---
 

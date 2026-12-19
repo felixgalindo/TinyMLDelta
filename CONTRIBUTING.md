@@ -130,14 +130,13 @@ logging and signature verification. Existing ports to start from:
   the positional-patch tests.
 
 Set `tmd_layout_t.write_block` to the flash's write-block size, and make the
-slots sector-aligned. For COPY/ADD patches (PatchGen `--copy-add`, core
-`TMD_FEAT_COPYADD=1`, and on NOR flash `TMD_FEAT_LEGACY_CHUNKS=0`) the core
-then erases the inactive
-slot and writes it once, in whole blocks, in order, which NOR flash handles
-without help. Positional patches still write over bytes already programmed:
-they need RAM-like storage or a page cache in the port, as the STM32L4 port
-has, until roadmap 1.3 retires them. On plain NOR flash they are rejected
-rather than activated. `tinymldelta_ports.h` describes what the core asks of
+slots sector-aligned. With the default build the core applies COPY/ADD
+patches: it erases the inactive slot and writes it once, in whole blocks, in
+order, which NOR flash handles without help. Positional patches write over
+bytes already programmed. A core applies them only when built with
+`TMD_FEAT_LEGACY_CHUNKS=1`, and then the port needs RAM-like storage or a page
+cache, as the STM32L4 port has; other builds reject them before writing
+anything. `tinymldelta_ports.h` describes what the core asks of
 each flash function. A port-conformance program (roadmap 2.6) will check a
 port on the target; until then, say in the pull request how the port handles
 erase and write granularity, and how you tested it.

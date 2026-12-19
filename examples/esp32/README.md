@@ -64,13 +64,15 @@ Set the partition table in `menuconfig` → *Partition Table* → *Custom* →
 
 ## Optional features
 
-Enable via build flags (e.g. in `CMakeLists.txt` `target_compile_definitions`):
+The core's defaults suit SPI flash. It applies COPY/ADD patches,
+PatchGen's default, by erasing the inactive slot and writing it in order. It
+rejects positional patches, which need to rewrite bytes in place, before
+anything is written, so leave `TMD_FEAT_LEGACY_CHUNKS` at 0.
 
-- `TMD_FEAT_COPYADD=1` and `TMD_FEAT_LEGACY_CHUNKS=0` — required on SPI flash.
-  SPI flash can't rewrite bytes in place, which positional patches need (in the
-  default build such a patch fails the target digest check), so build for
-  COPY/ADD patches only and make them with `tinymldelta_patchgen.py --copy-add`.
-  A positional patch is then rejected before anything is written.
+Enable more via build flags (e.g. in `CMakeLists.txt` `target_compile_definitions`):
+
+- `TMD_FEAT_LZ4TINY=1` — LZ4 ADD payloads (PatchGen `--lz4`), for smaller
+  patches; costs a static buffer of `TMD_LZ4_WINDOW` bytes (4 KiB).
 - `TMD_FEAT_VERIFY_SIG=1` — require patch authenticity; provide a `verify_patch`
   in the ports table (mbedTLS Ed25519/ECDSA, a secure element, or SUIT/COSE).
   See [../../docs/security.md](../../docs/security.md).

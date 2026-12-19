@@ -131,8 +131,8 @@ python3 tinymldelta_patchgen.py     ../examples/modelgen/base.tflite     ../exam
 Typical output:
 
 ```text
-TinyMLDelta patch written: .../examples/posix/patch.tmd
-Chunks: 1  Encoded bytes: 382  Meta: 0 bytes
+TinyMLDelta COPY/ADD patch written: .../examples/posix/patch.tmd
+Records: 3  (COPY=2, ADD=1)  Meta: 0 bytes
 ```
 
 Patch size depends on how many bytes changed between base and target.
@@ -164,8 +164,7 @@ static const tmd_layout_t g_layout = {
 ### Update flow:
 
 1. Base digest and guardrails checked (ABI, opset hash, arena limits, I/O schema)  
-2. Slot B built: copied from Slot A and patched (positional patches), or
-   written from the COPY/ADD stream  
+2. Slot B erased and built from the patch's COPY/ADD records  
 3. Slot B read back and checked against the target digest  
 4. Slot B activated (`active_slot.txt` replaced atomically)  
 

@@ -6,15 +6,16 @@ how its body is laid out:
 
 | Body | `flags` | Written by PatchGen | Applied by the device core | Applied by the Python reference applier |
 |---|---|---|---|---|
-| Positional chunks | `0x0000` | default | with `TMD_FEAT_LEGACY_CHUNKS=1` (default) | yes |
-| Old COPY/ADD | `0x0001` | `--copy-add` | with `TMD_FEAT_COPYADD=1` | yes |
-| COPY/ADD format | `0x0003` | `--format copyadd` | with `TMD_FEAT_COPYADD=1`; otherwise rejected with `TMD_STATUS_ERR_UNSUPPORTED` before any flash write | yes |
+| COPY/ADD format | `0x0003` | by default | with `TMD_FEAT_COPYADD=1` (default) | yes |
+| Positional chunks | `0x0000` | `--format positional` | with `TMD_FEAT_LEGACY_CHUNKS=1` (default 0) | yes |
+| Old COPY/ADD | `0x0001` | no longer | no: rejected with `TMD_STATUS_ERR_UNSUPPORTED` | no |
 
-The COPY/ADD format is meant to replace the other two as the default. It keeps
-their header and metadata TLVs. Its body is always a sequential COPY/ADD build,
-ADD payloads can be compressed, and one CRC-32 covers the whole patch. Flag
-bit 1 marks it, so a core tells it from the old COPY/ADD layout, which sets
-bit 0 alone.
+The COPY/ADD format replaced the other two. It keeps their header and metadata
+TLVs. Its body is always a sequential COPY/ADD build, ADD payloads can be
+compressed, and one CRC-32 covers the whole patch. Flag bit 1 marks it, so a
+core tells it from the old COPY/ADD layout, which sets bit 0 alone. A core
+rejects a body it does not apply with `TMD_STATUS_ERR_UNSUPPORTED`, before any
+flash write.
 
 ## Header
 
@@ -24,7 +25,7 @@ The 80-byte `tmd_hdr_t` from `runtime/include/tinymldelta_internal.h`:
 |---:|---|---|---|
 | 0 | `v` | u8 | 1 |
 | 1 | `algo` | u8 | digest algorithm: 1 CRC-32. 0 (none) is for positional chunks only, and only a core built without CRC-32 accepts it |
-| 2 | `chunks_n` | u16 | number of chunks (positional) or records |
+| 2 | `chunks_n` | u16 | number of records (positional: chunks) |
 | 4 | `base_len` | u32 | length of the base model |
 | 8 | `target_len` | u32 | length of the target model |
 | 12 | `base_chk` | 32 bytes | digest of the base; CRC-32 in the first 4 bytes |
@@ -34,22 +35,6 @@ The 80-byte `tmd_hdr_t` from `runtime/include/tinymldelta_internal.h`:
 
 The metadata TLVs follow the header: `meta_len` bytes of
 `[tag u8][len u8][value]`. The tags are listed in the README.
-
-## Positional chunks and the old COPY/ADD layout
-
-**Positional body** (`flags` bits 0 and 1 clear): `chunks_n` chunks, each
-`[off u32][len u16][enc u8][has_crc u8][crc u32 if has_crc][payload]`. The
-core copies the base into the inactive slot, then writes each decoded payload
-at `off`. `enc` is 0 RAW, 1 RLE (pairs of `[count][byte]`, count 0 meaning
-256) or 2 LZ4 (one raw block). Positional chunks rewrite bytes already
-written, so they need RAM-like storage; see `TMD_FEAT_LEGACY_CHUNKS`.
-
-**Old COPY/ADD body** (`flags` bit 0 set, bit 1 clear): `chunks_n` records,
-built in order into the erased inactive slot:
-
-- COPY: `[0x01][src_off u32][len u32]` copies `len` bytes of the base.
-- ADD: `[0x00][enc u8][len u32][crc u32 if algo is CRC-32][data]` appends
-  `data`. Only `enc` 0 (RAW) is accepted.
 
 ## The COPY/ADD format
 
@@ -86,7 +71,7 @@ flash before step 8, and the active slot is never written.
 
 | Step | Check | Status on failure |
 |---:|---|---|
-| 1 | Version, and room for the header and trailer | `ERR_HDR` (an unknown version or a short patch), `ERR_UNSUPPORTED` (a COPY/ADD-format patch in a core built without `TMD_FEAT_COPYADD`) |
+| 1 | Version, and room for the header and trailer | `ERR_HDR` (an unknown version or a short patch), `ERR_UNSUPPORTED` (a COPY/ADD-format patch in a core built without `TMD_FEAT_COPYADD`; old COPY/ADD; positional without `TMD_FEAT_LEGACY_CHUNKS`) |
 | 2 | Whole-patch CRC | `ERR_INTEGRITY` |
 | 3 | `algo` is 1 and `flags` is exactly bits 0 and 1 | `ERR_UNSUPPORTED` |
 | 4 | Signature, with `TMD_FEAT_VERIFY_SIG` | `ERR_SIGNATURE` |
@@ -110,4 +95,19 @@ without parsing them) and slot sizes, which belong to the device.
 - **ADD encoding:** PatchGen picks the smallest of RAW, RLE and, with `--lz4`, LZ4 for each ADD.
 - **Record count:** it keeps the count within the u16 field by folding short COPY runs into the literals.
 - **Checks before writing:** it re-parses every patch, checking the trailer CRC, the varints, the COPY ranges, the LZ4 window and the decoded length, before the patch replaces the output file.
-- **Digests:** `--format copyadd` needs `--algo crc32`.
+- **Digests:** the COPY/ADD format needs `--algo crc32`, the default.
+
+## Positional chunks and the old COPY/ADD layout
+
+**Positional body** (`flags` bits 0 and 1 clear): `chunks_n` chunks, each
+`[off u32][len u16][enc u8][has_crc u8][crc u32 if has_crc][payload]`. The
+core copies the base into the inactive slot, then writes each decoded payload
+at `off`. `enc` is 0 RAW, 1 RLE (pairs of `[count][byte]`, count 0 meaning
+256) or 2 LZ4 (one raw block). Positional chunks rewrite bytes already
+written, so they need RAM-like storage; see `TMD_FEAT_LEGACY_CHUNKS`.
+
+**Old COPY/ADD body** (`flags` bit 0 set, bit 1 clear), no longer written or
+applied: `chunks_n` records of COPY `[0x01][src_off u32][len u32]` and ADD
+`[0x00][enc u8][len u32][crc u32 if algo is CRC-32][data]` with RAW data only.
+The COPY/ADD format replaced it, because RAW ADD payloads made compressible
+changes larger than positional chunks.

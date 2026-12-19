@@ -28,25 +28,20 @@ and releases will be tagged with a stated wire-format compatibility policy
   `tests/run_all.sh` and CI run it.
 - C integration cases that apply a COPY/ADD patch again after a flash failure
   part-way through the build, as after a reset, and expect the target.
-- `TMD_FEAT_LEGACY_CHUNKS` (default 1). Built with 0, the core rejects
-  positional patches with `TMD_STATUS_ERR_UNSUPPORTED` before writing anything,
-  and leaves out the positional path and the RLE and LZ4 decoders. NOR-flash
-  ports should build with `TMD_FEAT_COPYADD=1 TMD_FEAT_LEGACY_CHUNKS=0`
-  (1,152 B of code on Cortex-M4, no `.bss`, from `tests/size/measure_size.sh`). A build with neither apply path
-  is an `#error`.
-- PatchGen re-parses a COPY/ADD patch before writing it out
-  (`validate_copyadd_file`), as it did for positional patches.
-- The COPY/ADD format in PatchGen (`--format copyadd`) and the Python reference
-  applier, specified in `docs/wire-format.md`: COPY/ADD records with varint
-  fields, ADD payloads in RAW, RLE or LZ4 (whichever is smallest), and one
-  CRC-32 over the whole patch instead of a CRC per record. PatchGen keeps the
-  record count within u16 and re-parses each patch before writing it.
-- The device core applies COPY/ADD patches when built with
-  `TMD_FEAT_COPYADD=1`. It checks the length, the whole-patch CRC, `algo` and
-  `flags` before anything else, then builds the inactive slot record by record,
-  decoding RLE and (with `TMD_FEAT_LZ4TINY`) LZ4 ADD payloads into the slot
-  writer. Code on Cortex-M4 for a NOR-flash build: 1,892 B, or 2,140 B with
-  LZ4 (`tests/size/measure_size.sh`, which adds that configuration). Without
+- `TMD_FEAT_LEGACY_CHUNKS` (default 0) compiles in the positional path and
+  its RLE and LZ4 chunk decoders. Without it, the core rejects positional
+  patches with `TMD_STATUS_ERR_UNSUPPORTED` before writing anything. Positional
+  patches need RAM-like storage or a port that keeps a flash page in RAM. A
+  build with neither apply path is an `#error`.
+- The COPY/ADD format, specified in `docs/wire-format.md`, in PatchGen and the
+  Python reference applier: COPY/ADD records with varint fields, ADD payloads
+  in RAW, RLE or LZ4 (whichever is smallest), and one CRC-32 over the whole
+  patch instead of a CRC per record. PatchGen keeps the record count within u16
+  and re-parses each patch before writing it.
+- The device core applies COPY/ADD patches (`TMD_FEAT_COPYADD`). It
+  checks the length, the whole-patch CRC, `algo` and `flags` before anything
+  else, then builds the inactive slot record by record, decoding RLE and (with
+  `TMD_FEAT_LZ4TINY`) LZ4 ADD payloads into the slot writer. Without
   `TMD_FEAT_COPYADD` a COPY/ADD patch is rejected with
   `TMD_STATUS_ERR_UNSUPPORTED` before any flash write.
 
@@ -79,13 +74,17 @@ and releases will be tagged with a stated wire-format compatibility policy
   true return means it is on disk.
 - The STM32L4 port reports a write block of 8. The ESP32 partition table no
   longer reserves a journal sector.
-- PatchGen refuses `--lz4` with `--copy-add`; ADD payloads are RAW, so the
-  option was ignored.
-- The C integration tests build the NOR port without the positional path, as a
-  NOR port should be built; clang-tidy and `measure_size.sh` add that
-  configuration.
-- The Python reference applier rejects an old COPY/ADD ADD payload that is not
-  RAW, as the core does.
+- The COPY/ADD format is the default. The core defaults to `TMD_FEAT_COPYADD=1`
+  and `TMD_FEAT_LEGACY_CHUNKS=0`, so a default build applies COPY/ADD patches
+  and rejects positional ones; PatchGen writes COPY/ADD patches unless given
+  `--format positional`. The ESP32 and STM32L4 examples apply COPY/ADD patches
+  with the defaults. Code on Cortex-M4 (`tests/size/measure_size.sh`): 1,396 B
+  with the defaults (positional defaults: 988 B), 1,668 B plus the 4,096 B LZ4
+  window with `TMD_FEAT_LZ4TINY`, 1,932 B with positional chunks as well.
+- The C integration tests run every case as a COPY/ADD patch on the NOR port
+  built with the default features, and as positional chunks on the RAM port.
+  clang-tidy checks a positional-only configuration in place of the NOR-flash
+  one, which is now the default.
 - The core checks `base_len` against the slot size in every build, not only
   where the base digest is checked.
 - The LZ4 decode window is one static buffer shared by positional chunks and
@@ -109,6 +108,12 @@ and releases will be tagged with a stated wire-format compatibility policy
   `tmd_journal_t` stay, unused, for resuming a staged apply (roadmap 4.2), and
   `tmd_layout_t.meta_addr`/`meta_size` are reserved. The POSIX, ESP32, STM32L4
   and UNO Q ports drop their journal code.
+- The old COPY/ADD layout (a header with flag bit 0 set and bit 1 clear), which
+  the COPY/ADD format replaced: its ADD payloads were RAW only, so compressible
+  changes made it larger than positional chunks. The core rejects it with
+  `TMD_STATUS_ERR_UNSUPPORTED` before any flash write, and the Python reference
+  applier rejects it too. PatchGen no longer writes it: `--copy-add` exits with
+  an error that says to drop the option.
 
 ### Fixed
 

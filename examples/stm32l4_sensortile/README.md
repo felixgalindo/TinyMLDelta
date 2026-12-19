@@ -51,12 +51,12 @@ STM32L4 flash has three limits:
   time can cause an ECC error (an error in the flash's own error-correcting
   code).
 
-The port reports a write block of 8 bytes. For a COPY/ADD patch
-(`tinymldelta_patchgen.py --copy-add`, with the core built with
-`TMD_FEAT_COPYADD=1`) the core erases the inactive slot and then writes it in
+The port reports a write block of 8 bytes. For a COPY/ADD patch,
+PatchGen's default, the core erases the inactive slot and then writes it in
 whole, aligned 8-byte blocks, in address order, which the flash can do.
 
-A positional patch, the default from PatchGen today, is different. The core
+A positional patch (`--format positional`, applied only by a core built with
+`TMD_FEAT_LEGACY_CHUNKS=1`) is different. The core
 writes its chunks at any offset and with any length, and it sometimes writes
 the same bytes twice. So `src/tmd_port_stm32l4.c` keeps one page of flash in
 RAM:
@@ -181,7 +181,7 @@ because the example has no work that needs a faster clock.
   error (an NMI), so the board would fault at boot until the marker page is
   erased over SWD. A fix needs an NMI handler that checks the flash ECC
   register, or a marker that is read with ECC errors masked.
-- In a COPY/ADD build each slot page is erased twice: once when the core
+- During a COPY/ADD apply each slot page is erased twice: once when the core
   erases the slot, and once when the page cache saves the page. Each page can
   be erased about 10,000 times.
 - After a reset during an update, the next apply builds the new slot again
