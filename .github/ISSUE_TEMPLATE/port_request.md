@@ -1,7 +1,6 @@
 ---
 name: Platform port
 about: Propose or request a port to a new MCU, RTOS or flash device
-labels: port
 ---
 
 **Target**

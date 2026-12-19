@@ -51,7 +51,7 @@ Run the tests before and after a change, and report the counts.
 
 ## Never
 
-- Commit git-ignored material, generated outputs, credentials, or course,
+- Commit git-ignored material, generated outputs, credentials, or
   customer or other third-party data.
 - Name a company, product or customer as the motivation for a change; describe
   the technical need instead.

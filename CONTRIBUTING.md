@@ -21,7 +21,9 @@ Optional:
 
 - `arm-none-eabi-gcc` for the Cortex-M code-size check.
 - `cppcheck` from your package manager (CI installs it).
-- `pre-commit install` to run the formatters and linters on every commit.
+- `pre-commit install` to run ruff, mypy and whitespace checks on every commit.
+  Formatter hooks are added once the existing code has been reformatted (see
+  Formatting below).
 
 ## Run the checks
 
@@ -91,8 +93,9 @@ New code should meet the bar now.
 ### Formatting
 
 `.clang-format` and the ruff settings in `pyproject.toml` define the style. The
-existing code is being reformatted in one mechanical change; after that lands,
-CI checks formatting and `pre-commit` applies it for you.
+existing code is being reformatted in one mechanical change. Until that lands,
+don't reformat code you aren't otherwise changing. After it lands, CI checks
+formatting and `pre-commit` applies it for you.
 
 ## Submit a change
 
@@ -119,21 +122,29 @@ logging and signature verification. Existing ports to start from:
 - [examples/posix/](examples/posix/) — file-backed flash, used by the demo.
 - [examples/esp32/](examples/esp32/) — ESP-IDF partitions; not yet validated on
   hardware.
+- [examples/stm32l4_sensortile/](examples/stm32l4_sensortile/) — STM32L4 bare
+  metal, tested on hardware; keeps a flash page in RAM.
 - [tests/c/ports/tmd_port_ram.h](tests/c/ports/tmd_port_ram.h) — RAM-backed, used
   by the tests.
 
 Know the current limits before you start: the core writes arbitrary lengths at
-arbitrary offsets, and the default positional patch path overwrites bytes in
-place, which real NOR flash cannot do without a page cache in the port. Roadmap
-M1 removes both, and a port-conformance program (roadmap 2.6) will check a port
-on the target. Until then, say in the pull request how the port handles erase
-and write granularity, and how you tested it.
+arbitrary offsets and programs bytes that are not erased (in place on the
+positional path, over the previous model on the COPY/ADD path). Real NOR flash
+cannot do that without a page cache in the port, as the STM32L4 port has.
+Roadmap M1 removes these limits, and a port-conformance program (roadmap 2.6)
+will check a port on the target. Until then, say in the pull request how the
+port handles erase and write granularity, and how you tested it.
 
 ## Report a bug
 
 Use the bug report template and include the platform, the commit, the steps to
 reproduce, and the patch file and logs if you can. Report security issues
 privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
+
+## Code of conduct
+
+Be professional and constructive. TinyMLDelta aims to be a welcoming space for
+embedded AI developers.
 
 ## License
 
