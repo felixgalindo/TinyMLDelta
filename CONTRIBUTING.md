@@ -122,16 +122,23 @@ logging and signature verification. Existing ports to start from:
   hardware.
 - [examples/stm32l4_sensortile/](examples/stm32l4_sensortile/) — STM32L4 bare
   metal, tested on hardware; keeps a flash page in RAM.
-- [tests/c/ports/tmd_port_ram.h](tests/c/ports/tmd_port_ram.h) — RAM-backed, used
-  by the tests.
+- [tests/c/ports/tmd_port_nor.h](tests/c/ports/tmd_port_nor.h) — simulated NOR
+  flash for the tests: sector erase, whole write blocks, each block programmed
+  once.
+- [tests/c/ports/tmd_port_ram.h](tests/c/ports/tmd_port_ram.h) — RAM-backed, for
+  the positional-patch tests.
 
-Know the current limits before you start: the core writes arbitrary lengths at
-arbitrary offsets and programs bytes that are not erased (in place on the
-positional path, over the previous model on the COPY/ADD path). Real NOR flash
-cannot do that without a page cache in the port, as the STM32L4 port has.
-Roadmap M1 removes these limits, and a port-conformance program (roadmap 2.6)
-will check a port on the target. Until then, say in the pull request how the
-port handles erase and write granularity, and how you tested it.
+Set `tmd_layout_t.write_block` to the flash's write-block size, and make the
+slots sector-aligned. For COPY/ADD patches (PatchGen `--copy-add`, core
+`TMD_FEAT_COPYADD=1`) the core then erases the inactive
+slot and writes it once, in whole blocks, in order, which NOR flash handles
+without help. Positional patches still write over bytes already programmed:
+they need RAM-like storage or a page cache in the port, as the STM32L4 port
+has, until roadmap 1.3 retires them. On plain NOR flash they are rejected
+rather than activated. `tinymldelta_ports.h` describes what the core asks of
+each flash function. A port-conformance program (roadmap 2.6) will check a
+port on the target; until then, say in the pull request how the port handles
+erase and write granularity, and how you tested it.
 
 ## Report a bug
 

@@ -9,12 +9,14 @@ can be reproduced locally.
 | Path | What |
 |------|------|
 | `python/` | pytest for PatchGen: diff/RLE/chunk-splitting units, atomic write, **LZ4**, **COPY/ADD** and **ONNX** round-trips (patch, apply, compare with target) |
-| `python/applier.py` | Pure-Python reference applier used as the oracle: positional, RLE, LZ4 and COPY/ADD |
-| `c/unit_tests.c` | Per-function C unit tests; reaches the core's `static` helpers by including the core source: RLE length and streaming decode, LZ4 block decode, guardrails, signature hook |
+| `python/applier.py` | Pure-Python reference applier used as the oracle: positional, RLE, LZ4 and COPY/ADD, with base and target digest checks |
+| `c/unit_tests.c` | Per-function C unit tests; reaches the core's `static` helpers by including the core source: range check, flash CRC, the COPY/ADD block writer, RLE length and streaming decode, LZ4 block decode, guardrails, signature hook |
 | `c/run_unit_tests.sh` | Builds and runs the unit tests |
-| `c/core_apply_harness.cpp` | Applies a `.tmd` patch through the real C core |
-| `c/run_core_tests.sh` | Drives the core byte-exact over identical, scattered, growth, shrink, RLE, >64 KB, COPY/ADD and LZ4 cases, plus a wrong-base rejection |
-| `c/ports/tmd_port_ram.h` | RAM-backed test port. Flash that behaves like RAM cannot catch flash-semantics bugs; a NOR-flash port is planned (roadmap 2.1) |
+| `c/core_apply_harness.cpp` | Applies one patch, or two in a row (`--then`), through the real C core on a test port. Checks the expected status (`--expect`), that the source slot is never written, and that the active slot moves only on success; NOR options set the write block, an older model in the inactive slot, lenient programming and a failing flash operation |
+| `c/run_core_tests.sh` | Drives the core byte-exact over identical, scattered, growth, shrink, RLE, >64 KB, COPY/ADD and LZ4 cases: each case's own patch type on the RAM port (also with CRC32 compiled out), and its COPY/ADD patch on the NOR port at write blocks 1, 4 and 8 and over an older model. Then two updates in a row, and rejections: wrong base, wrong target digest, oversized target, wrapping record ranges, positional patches on NOR, flash failures |
+| `c/craft_patch.py` | Writes otherwise valid patches with one bad record or header field, for the rejection cases |
+| `c/ports/tmd_port_nor.h` | NOR-flash simulator port: sector erase, whole write blocks, each block programmed once between erases (or AND-programmed in lenient mode); counts erases and programs per sector; fault injection |
+| `c/ports/tmd_port_ram.h` | RAM-backed test port, for positional patches, which rewrite bytes in place |
 | `c/common.sh` | Shared compiler settings and the strict warning set |
 | `lint/run_lint.sh` | Format check (clang-format, ruff format), ruff, mypy, clang-tidy and cppcheck |
 | `size/measure_size.sh` | Core code size on Cortex-M4 per feature configuration |
@@ -24,7 +26,7 @@ The two `examples/*/` reference implementations (`capability_envelope`,
 `io_schema`) also self-test: `make test` exits non-zero on any unexpected
 result, and `run_all.sh` and CI run them.
 
-Current counts: 24 pytest, 17 C unit checks, 10 C integration cases, 2 example
+Current counts: 26 pytest, 34 C unit checks, 71 C integration cases, 2 example
 self-tests.
 
 ## Run locally
