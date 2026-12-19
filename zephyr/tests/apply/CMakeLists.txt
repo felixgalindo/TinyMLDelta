@@ -9,3 +9,8 @@ project(tinymldelta_apply_test)
 
 target_sources(app PRIVATE src/main.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../fixtures)
+
+# The port conformance program (docs/porting-guide.md), run through this port.
+set(TMD_CONFORMANCE ${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/conformance)
+target_sources(app PRIVATE ${TMD_CONFORMANCE}/tmd_conformance.c)
+target_include_directories(app PRIVATE ${TMD_CONFORMANCE})

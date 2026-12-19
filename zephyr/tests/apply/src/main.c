@@ -14,11 +14,13 @@
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/crc.h>
+#include <zephyr/sys/printk.h>
 #include <zephyr/ztest.h>
 
 #include "tinymldelta.h"
 #include "tinymldelta_ports.h"
 #include "tinymldelta_zephyr.h"
+#include "tmd_conformance.h"
 #include "tmd_fixture.h"
 
 #define PATCH_MAX      1024
@@ -172,6 +174,16 @@ ZTEST(tinymldelta_apply, test_layout_comes_from_the_devicetree) {
   zassert_equal(L->slotB.addr, FIXED_PARTITION_OFFSET(tmd_slot_b));
   zassert_equal(L->slotA.size, FIXED_PARTITION_SIZE(tmd_slot_a));
   zassert_equal(L->write_block, flash_area_align(tmd_zephyr_slot_area(0)));
+}
+
+static void report(const char* line) { printk("  %s\n", line); }
+
+/* The checks every port must pass, through this one: the flash, the CRC, the
+ * flip and an apply. It erases and overwrites both slots, which the next
+ * test's reset puts back. */
+ZTEST(tinymldelta_apply, test_port_passes_the_conformance_program) {
+  zassert_equal(tmd_conformance_run(report), 0,
+                "a check failed: see the FAIL line above");
 }
 
 ZTEST_SUITE(tinymldelta_apply, NULL, setup_suite, reset_device, NULL, NULL);
