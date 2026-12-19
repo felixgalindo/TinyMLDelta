@@ -51,6 +51,50 @@ static bool mock_read(uint32_t addr, void* dst, uint32_t len) {
   return true;
 }
 
+/* ---- patch readers ------------------------------------------------------- */
+
+/* A reader over n bytes of memory, as tmd_apply_patch_from_memory() makes. */
+typedef struct {
+  tmd_mem_t m;
+  tmd_patch_src_t src;
+  tmd_rd_t r;
+} mem_reader_t;
+
+static tmd_rd_t* mem_reader(mem_reader_t* mr, const uint8_t* p, uint32_t n) {
+  mr->m.p = p;
+  mr->src.read = tmd_mem_read;
+  mr->src.ctx = &mr->m;
+  mr->src.len = n;
+  tmd_rd_init(&mr->r, &mr->src);
+  return &mr->r;
+}
+
+/* A source over g_pd that returns at most g_piece bytes a read. Read number
+ * g_fail_at fails; with g_over every read claims one byte more than asked. */
+static const uint8_t* g_pd;
+static uint32_t g_piece, g_reads, g_fail_at;
+static bool g_over;
+static uint32_t piece_read(void* ctx, uint32_t off, uint8_t* dst, uint32_t len) {
+  (void)ctx;
+  g_reads++;
+  if (g_fail_at != 0 && g_reads == g_fail_at) return 0;
+  if (g_over) return len + 1u;
+  uint32_t n = (len < g_piece) ? len : g_piece;
+  memcpy(dst, g_pd + off, n);
+  return n;
+}
+
+static void piece_source(tmd_patch_src_t* src, const uint8_t* p, uint32_t n,
+                         uint32_t piece) {
+  g_pd = p;
+  g_piece = piece;
+  g_reads = g_fail_at = 0;
+  g_over = false;
+  src->read = piece_read;
+  src->ctx = NULL;
+  src->len = n;
+}
+
 /* ---- tests ------------------------------------------------------------- */
 
 static void test_range_ok(void) {
@@ -144,15 +188,16 @@ static void test_writer(void) {
 }
 
 /* Record varints: unsigned LEB128, at most 5 bytes, shortest form, 32 bits. */
-static bool varint_is(const uint8_t* b, size_t n, uint32_t want, size_t want_off) {
-  size_t off = 0;
+static bool varint_is(const uint8_t* b, uint32_t n, uint32_t want, uint32_t want_off) {
+  mem_reader_t mr;
+  tmd_rd_t* r = mem_reader(&mr, b, n);
   uint32_t v = 0;
-  return tmd_rd_varint(b, n, &off, &v) && v == want && off == want_off;
+  return tmd_rd_varint(r, &v) && v == want && r->pos == want_off;
 }
-static bool varint_bad(const uint8_t* b, size_t n) {
-  size_t off = 0;
+static bool varint_bad(const uint8_t* b, uint32_t n) {
+  mem_reader_t mr;
   uint32_t v = 0;
-  return !tmd_rd_varint(b, n, &off, &v);
+  return !tmd_rd_varint(mem_reader(&mr, b, n), &v);
 }
 static void test_varint(void) {
   static const uint8_t v0[] = {0x00}, v127[] = {0x7F}, v128[] = {0x80, 0x01},
@@ -177,10 +222,71 @@ static void test_varint(void) {
   CHECK(varint_bad(cut, 2), "varint rejects input that ends inside it");
   CHECK(varint_bad(v0, 0), "varint rejects empty input");
 
-  /* `end` bounds the read, whatever follows in memory. */
-  size_t off = 1;
+  /* The reader's end bounds the read, whatever follows in the patch. */
+  mem_reader_t mr;
+  tmd_rd_t* r = mem_reader(&mr, v16384, 3);
   uint32_t v = 0;
-  CHECK(!tmd_rd_varint(v16384, 2, &off, &v), "varint does not read past end");
+  r->end = 2;
+  CHECK(!tmd_rd_varint(r, &v) && !r->failed, "varint does not read past end");
+}
+
+static void test_reader(void) {
+  uint8_t data[300];
+  for (uint32_t i = 0; i < sizeof(data); ++i) data[i] = (uint8_t)(i * 7u + 1u);
+  tmd_patch_src_t src;
+  tmd_rd_t r;
+  uint8_t out[300];
+  uint8_t b = 0;
+  uint32_t v = 0;
+
+  /* Pieces of 3 bytes: single bytes, a long copy past the buffer, a skip and
+   * a little-endian value all see the patch's bytes in order. */
+  piece_source(&src, data, sizeof(data), 3);
+  tmd_rd_init(&r, &src);
+  bool ok = true;
+  for (uint32_t i = 0; i < 10u; ++i) ok = ok && tmd_rd_u8(&r, &b) && b == data[i];
+  CHECK(ok, "reader bytes, from reads of 3 bytes");
+  CHECK(tmd_rd_take(&r, out, 200) && memcmp(out, data + 10, 200) == 0 && r.pos == 210,
+        "reader take, across reads and the buffer");
+  CHECK(tmd_rd_skip(&r, 50) && tmd_rd_le(&r, 4, &v) && v == tmd_le32(data + 260),
+        "reader skip, then a little-endian u32");
+  r.end = 266;
+  CHECK(tmd_rd_take(&r, out, 2) && !tmd_rd_take(&r, out, 1) && !r.failed &&
+            tmd_rd_status(&r) == TMD_STATUS_ERR_HDR,
+        "reader take stops at end: malformed (ERR_HDR), not a failed read");
+  CHECK(!tmd_rd_u8(&r, &b) && !tmd_rd_skip(&r, 1) && r.pos == 266,
+        "reader byte and skip stop at end");
+
+  /* A position before the buffer is read again. */
+  r.pos = 1;
+  r.end = sizeof(data);
+  CHECK(tmd_rd_u8(&r, &b) && b == data[1], "reader seek back");
+
+  /* The whole-patch CRC in pieces equals the CRC of the bytes in memory. */
+  piece_source(&src, data, sizeof(data), 5);
+  tmd_rd_init(&r, &src);
+  uint32_t crc = 0xFFFFFFFFu;
+  CHECK(tmd_rd_crc32(&r, &crc) && crc == tmd_crc32_update(0xFFFFFFFFu, data, 300) &&
+            r.pos == 300,
+        "reader crc32 over reads of 5 bytes");
+
+  /* A read the source fails: ERR_FLASH, not ERR_HDR. */
+  piece_source(&src, data, sizeof(data), 3);
+  g_fail_at = 2;
+  tmd_rd_init(&r, &src);
+  ok = tmd_rd_u8(&r, &b) && tmd_rd_u8(&r, &b) && tmd_rd_u8(&r, &b);
+  CHECK(ok && !tmd_rd_u8(&r, &b) && r.failed && tmd_rd_status(&r) == TMD_STATUS_ERR_FLASH,
+        "reader reports a failed read");
+  piece_source(&src, data, sizeof(data), 3);
+  g_fail_at = 1;
+  tmd_rd_init(&r, &src);
+  CHECK(!tmd_rd_take(&r, out, 100) && r.failed, "reader take reports a failed read");
+
+  /* A source that claims more bytes than asked is a failed read. */
+  piece_source(&src, data, sizeof(data), 3);
+  g_over = true;
+  tmd_rd_init(&r, &src);
+  CHECK(!tmd_rd_u8(&r, &b) && r.failed, "reader rejects a read longer than asked");
 }
 
 static void test_crc32_memory(void) {
@@ -237,10 +343,16 @@ static void test_rle_decode_write(void) {
   CHECK(memcmp(g_flash, "AAAABBB", 7) == 0, "rle_decode_write output");
 }
 
+/* Decode an LZ4 block held in memory. */
+static int lz4_decode(const uint8_t* blk, uint32_t n, uint8_t* dst, uint32_t cap) {
+  mem_reader_t mr;
+  return tmd_lz4_decode(mem_reader(&mr, blk, n), dst, cap);
+}
+
 static void test_lz4_literals(void) {
   uint8_t dst[64];
   uint8_t blk[] = {0x50, 'H', 'e', 'l', 'l', 'o'}; /* token litlen=5, literals */
-  int n = tmd_lz4_block_decode(blk, sizeof(blk), dst, sizeof(dst));
+  int n = lz4_decode(blk, sizeof(blk), dst, sizeof(dst));
   CHECK(n == 5 && memcmp(dst, "Hello", 5) == 0, "lz4 literals-only");
 }
 
@@ -248,15 +360,35 @@ static void test_lz4_match(void) {
   uint8_t dst[64];
   /* literals "AB", then match offset=2 len=4 -> "ABABAB" */
   uint8_t blk[] = {0x20, 'A', 'B', 0x02, 0x00};
-  int n = tmd_lz4_block_decode(blk, sizeof(blk), dst, sizeof(dst));
+  int n = lz4_decode(blk, sizeof(blk), dst, sizeof(dst));
   CHECK(n == 6 && memcmp(dst, "ABABAB", 6) == 0, "lz4 back-reference match");
+
+  /* The same block from a source that returns one byte a read. */
+  tmd_patch_src_t src;
+  tmd_rd_t r;
+  piece_source(&src, blk, sizeof(blk), 1);
+  tmd_rd_init(&r, &src);
+  n = tmd_lz4_decode(&r, dst, sizeof(dst));
+  CHECK(n == 6 && memcmp(dst, "ABABAB", 6) == 0, "lz4 match, read one byte at a time");
 }
 
 static void test_lz4_overflow_rejected(void) {
   uint8_t dst[3];
   uint8_t blk[] = {0x50, 'H', 'e', 'l', 'l', 'o'}; /* needs 5, cap 3 */
-  CHECK(tmd_lz4_block_decode(blk, sizeof(blk), dst, sizeof(dst)) < 0,
+  CHECK(lz4_decode(blk, sizeof(blk), dst, sizeof(dst)) < 0,
         "lz4 output-overflow rejected");
+  uint8_t big[64];
+  /* A literal length of 15 + 255 + 255 + ... grows past the cap before the
+   * block ends. */
+  uint8_t ext[] = {0xF0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255};
+  CHECK(lz4_decode(ext, sizeof(ext), big, sizeof(big)) < 0,
+        "lz4 length extension past the cap rejected");
+  uint8_t cut[] = {0x50, 'H', 'e'}; /* five literals announced, two present */
+  CHECK(lz4_decode(cut, sizeof(cut), big, sizeof(big)) < 0,
+        "lz4 truncated literals rejected");
+  uint8_t far[] = {0x10, 'A', 0x02, 0x00}; /* offset 2 with one byte decoded */
+  CHECK(lz4_decode(far, sizeof(far), big, sizeof(big)) < 0,
+        "lz4 offset before the block start rejected");
 }
 
 /* ---- metadata ------------------------------------------------------------ */
@@ -281,6 +413,12 @@ static void put_u16(uint8_t* buf, uint16_t* n, uint8_t tag, uint16_t v) {
   put_tlv(buf, n, tag, le, 2);
 }
 
+/* Parse n bytes of metadata held in memory. */
+static tmd_status_t parse_meta(const uint8_t* buf, uint16_t n, tmd_meta_state_t* m) {
+  mem_reader_t mr;
+  return tmd_parse_meta(mem_reader(&mr, buf, n), m);
+}
+
 static void test_parse_meta(void) {
   static const uint8_t len_of[5] = {0, 4, 2, 4, 4}; /* value length of tags 1-4 */
   const uint8_t val[8] = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -288,30 +426,29 @@ static void test_parse_meta(void) {
   uint16_t n;
   tmd_meta_state_t m;
 
-  CHECK(tmd_parse_meta(buf, 0, &m) == TMD_STATUS_OK && m.present == 0, "meta empty");
+  CHECK(parse_meta(buf, 0, &m) == TMD_STATUS_OK && m.present == 0, "meta empty");
 
   for (uint8_t tag = 1; tag <= 4; tag++) {
     const uint8_t len = len_of[tag];
     n = 0;
     put_tlv(buf, &n, tag, val, len);
-    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_OK && m.present == TMD_META_BIT(tag),
+    CHECK(parse_meta(buf, n, &m) == TMD_STATUS_OK && m.present == TMD_META_BIT(tag),
           "meta standard tag at its length");
     n = 0;
     put_tlv(buf, &n, tag, val, (uint8_t)(len - 1u));
-    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
+    CHECK(parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
           "meta standard tag one byte short");
     n = 0;
     put_tlv(buf, &n, tag, val, (uint8_t)(len + 1u));
-    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
+    CHECK(parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
           "meta standard tag one byte long");
     n = 0;
     put_tlv(buf, &n, tag, val, 0);
-    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
-          "meta standard tag, empty value");
+    CHECK(parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR, "meta standard tag, empty value");
     n = 0;
     put_tlv(buf, &n, tag, val, len);
     put_tlv(buf, &n, tag, val, len);
-    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR, "meta standard tag twice");
+    CHECK(parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR, "meta standard tag twice");
   }
 
   n = 0;
@@ -319,7 +456,7 @@ static void test_parse_meta(void) {
   put_u16(buf, &n, TMD_META_TFLM_ABI, 0x0102u);
   put_u32(buf, &n, TMD_META_OPSET_HASH, 0xa1b2c3d4u);
   put_u32(buf, &n, TMD_META_IO_HASH, 0x01020304u);
-  CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_OK && m.present == 0x1eu &&
+  CHECK(parse_meta(buf, n, &m) == TMD_STATUS_OK && m.present == 0x1eu &&
             m.req_arena_bytes == 0x11223344u && m.tflm_abi == 0x0102u &&
             m.opset_hash == 0xa1b2c3d4u && m.io_hash == 0x01020304u,
         "meta all four standard tags, little-endian values");
@@ -332,20 +469,32 @@ static void test_parse_meta(void) {
   put_tlv(buf, &n, 0x1f, val, 0);
   put_tlv(buf, &n, 0x20, val, 2);
   put_tlv(buf, &n, TMD_META_VENDOR_BEGIN, val, 6);
-  CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_OK &&
+  CHECK(parse_meta(buf, n, &m) == TMD_STATUS_OK &&
             m.present == (TMD_META_BIT(5) | TMD_META_BIT(31)),
         "meta unknown and vendor tags skipped, tags below 32 recorded");
 
   n = 0;
   put_u16(buf, &n, TMD_META_TFLM_ABI, 3);
   buf[n++] = 0x05; /* a tag with no length byte */
-  CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
-        "meta ends inside a TLV header");
+  CHECK(parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR, "meta ends inside a TLV header");
 
   n = 0;
   put_tlv(buf, &n, 0x05, val, 4);
-  CHECK(tmd_parse_meta(buf, (uint16_t)(n - 1u), &m) == TMD_STATUS_ERR_HDR,
+  CHECK(parse_meta(buf, (uint16_t)(n - 1u), &m) == TMD_STATUS_ERR_HDR,
         "meta value runs past meta_len");
+
+  n = 0;
+  put_u32(buf, &n, TMD_META_REQ_ARENA_BYTES, 7);
+  CHECK(parse_meta(buf, (uint16_t)(n - 1u), &m) == TMD_STATUS_ERR_HDR,
+        "meta standard value runs past meta_len");
+
+  /* Read through a source that fails part-way: ERR_FLASH. */
+  tmd_patch_src_t src;
+  tmd_rd_t r;
+  piece_source(&src, buf, n, 1);
+  g_fail_at = 4;
+  tmd_rd_init(&r, &src);
+  CHECK(tmd_parse_meta(&r, &m) == TMD_STATUS_ERR_FLASH, "meta read failure");
 }
 
 static void test_required_meta(void) {
@@ -376,7 +525,7 @@ static tmd_status_t guard_one(uint8_t tag, uint32_t v) {
   } else {
     put_u32(buf, &n, tag, v);
   }
-  if (tmd_parse_meta(buf, n, &m) != TMD_STATUS_OK) return TMD_STATUS_ERR_HDR;
+  if (parse_meta(buf, n, &m) != TMD_STATUS_OK) return TMD_STATUS_ERR_HDR;
   return tmd_check_guardrails(&m);
 }
 
@@ -385,7 +534,7 @@ static void test_guardrails(void) {
   const uint32_t abi = (uint32_t)TMD_FIRMWARE_TFLM_ABI;
   const uint8_t none[1] = {0};
   tmd_meta_state_t m;
-  CHECK(tmd_parse_meta(none, 0, &m) == TMD_STATUS_OK &&
+  CHECK(parse_meta(none, 0, &m) == TMD_STATUS_OK &&
             tmd_check_guardrails(&m) == TMD_STATUS_OK,
         "guard no metadata, nothing required");
 
@@ -434,6 +583,8 @@ static void test_verify_sig(void) {
   CHECK(tmd_verify_sig(&P, dummy, 4) == TMD_STATUS_ERR_SIGNATURE, "verify_sig reject");
   P.verify_patch = verify_accept;
   CHECK(tmd_verify_sig(&P, dummy, 4) == TMD_STATUS_OK, "verify_sig accept");
+  CHECK(tmd_verify_sig(&P, NULL, 4) == TMD_STATUS_ERR_SIGNATURE,
+        "verify_sig rejects a patch not in memory (tmd_apply), fail-closed");
 }
 
 int main(void) {
@@ -441,6 +592,7 @@ int main(void) {
   test_flash_crc32();
   test_writer();
   test_varint();
+  test_reader();
   test_crc32_memory();
   test_writer_fill();
   test_rle_decoded_len();

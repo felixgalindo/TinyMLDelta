@@ -4,9 +4,10 @@
 # applied through core_apply_harness.cpp on a test port; the result must equal
 # the target byte-for-byte. Each case runs as a COPY/ADD patch (PatchGen's
 # default) on the NOR-flash port built with the core's default features and on
-# the RAM port, and as positional chunks on the RAM port. Negative cases must be
-# rejected with the expected status, leaving the active slot as it was (the
-# harness checks that).
+# the RAM port, and as positional chunks on the RAM port. The COPY/ADD patches
+# are also applied with tmd_apply() from a staged source that returns them in
+# pieces of 1, 7 and 1025 bytes. Negative cases must be rejected with the
+# expected status, leaving the active slot as it was (the harness checks that).
 #
 # Honors CC, CXX, CFLAGS, CXXFLAGS and the warning flags (see common.sh), PY,
 # and RUNNER, which wraps the apply binary (for example valgrind).
@@ -32,8 +33,8 @@ INC="-I$ROOT/runtime/include -I$HERE/ports"
 
 # Every binary links the core with LZ4 on. Otherwise nor has the core's default
 # features, as a NOR port builds it (COPY/ADD, positional chunks compiled out);
-# the others add positional chunks, logging, no CRC32, required metadata, or
-# (rampos) no COPY/ADD.
+# the others add positional chunks, logging, no CRC32, required metadata, a
+# 7-byte patch read buffer, signature verification, or (rampos) no COPY/ADD.
 FEATS="-DTMD_FEAT_LZ4TINY=1"
 build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/core_apply
   local name=$1
@@ -51,13 +52,16 @@ build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/co
 echo "[build] core + harness: NOR-flash port with the default features; RAM port with positional"
 echo "        chunks and logging; NOR-flash port with positional chunks; RAM port with positional"
 echo "        chunks and CRC32 compiled out; RAM port with positional chunks only (no COPY/ADD);"
-echo "        NOR-flash port that requires the REQ_ARENA_BYTES and TFLM_ABI metadata"
+echo "        NOR-flash port that requires the REQ_ARENA_BYTES and TFLM_ABI metadata; NOR-flash"
+echo "        port with a 7-byte patch read buffer; NOR-flash port with signature verification"
 build nor -DTMD_TEST_PORT_NOR
 build ram -DTMD_FEAT_LOG=1 -DTMD_FEAT_LEGACY_CHUNKS=1
 build norlegacy -DTMD_TEST_PORT_NOR -DTMD_FEAT_LEGACY_CHUNKS=1
 build nocheck -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1 -DTMD_FEAT_LEGACY_CHUNKS=1
 build rampos -DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1
 build norreq -DTMD_TEST_PORT_NOR -DTMD_REQUIRE_META=0x06
+build norread7 -DTMD_TEST_PORT_NOR -DTMD_READ_SZ=7
+build norsig -DTMD_TEST_PORT_NOR -DTMD_FEAT_VERIFY_SIG=1
 
 pass=0
 fail=0
@@ -153,12 +157,15 @@ HAVE_LZ4=0
 if "$PY" -c "import lz4" >/dev/null 2>&1; then KINDS="$KINDS lz4"; HAVE_LZ4=1; fi
 B="$WORK/base.bin" T="$WORK/target.bin" O="$WORK/out.bin"
 WRITE_BLOCKS="1 4 8"
+# Staged sources: each read returns at most this many bytes. 1025 is one more
+# than the core's default scratch buffer (TMD_SCRATCH_SZ).
+PIECES="1 7 1025"
 # An older model left in the inactive slot, as it is for every update after
 # the first. Larger than most cases so stale bytes remain past their end.
 "$PY" -c 'import random, sys; r = random.Random(31); open(sys.argv[1], "wb").write(bytes(r.randrange(256) for _ in range(20000)))' "$WORK/old.bin"
 
-echo "[cases] COPY/ADD (PatchGen's default) on the NOR port and on the RAM port, also with CRC32"
-echo "        compiled out; positional chunks on the RAM port"
+echo "[cases] COPY/ADD (PatchGen's default) on the NOR port, from memory and staged in pieces, and on"
+echo "        the RAM port, also with CRC32 compiled out; positional chunks on the RAM port"
 for kind in $KINDS; do
   gen "$kind" "$B" "$T"
   # ADD payloads are RAW or RLE, and with --lz4 also LZ4 (when the lz4
@@ -168,10 +175,17 @@ for kind in $KINDS; do
     check "$kind (nor, write block $wb)" nor "$T" --write-block "$wb" \
       "$B" "$WORK/ca.tmd" "$O" "$SLOT"
   done
+  for piece in $PIECES; do
+    check "$kind, staged in pieces of $piece (nor, write block 8)" nor "$T" --write-block 8 \
+      --source "staged:$piece" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
+  done
   if [ "$HAVE_LZ4" = 1 ]; then
     patchgen "$B" "$T" "$WORK/calz4.tmd" --lz4 --lz4-window 4096
     check "$kind with lz4 over an older model (nor, write block 8)" nor "$T" --write-block 8 \
       --old "$WORK/old.bin" "$B" "$WORK/calz4.tmd" "$O" "$SLOT"
+    check "$kind with lz4, staged in pieces of 7 (nor, write block 8)" nor "$T" --write-block 8 \
+      --source staged:7 --old "$WORK/old.bin" "$B" "$WORK/calz4.tmd" "$O" "$SLOT"
+    check "$kind with lz4 (nor, 7-byte read buffer)" norread7 "$T" "$B" "$WORK/calz4.tmd" "$O" "$SLOT"
   fi
   check "$kind (ram)" ram "$T" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
   check "$kind (ram, crc32 compiled out)" nocheck "$T" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
@@ -211,11 +225,16 @@ for wb in $WRITE_BLOCKS; do
   check "baseA -> targetA -> target2 (nor, write block $wb)" nor "$WORK/target2.bin" \
     --write-block "$wb" --then "$WORK/patch2.tmd" "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 done
+check "baseA -> targetA -> target2, staged in pieces of 7 (nor, write block 8)" nor \
+  "$WORK/target2.bin" --write-block 8 --source staged:7 --then "$WORK/patch2.tmd" \
+  "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 
 echo "[negative] rejected, active slot unchanged"
 # A patch built for baseA must be rejected on a different baseB (base digest).
 check "wrong base (nor)" nor "" --expect INTEGRITY --no-writes \
   "$WORK/baseB.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+check "wrong base, staged in pieces of 7 (nor)" nor "" --expect INTEGRITY --no-writes \
+  --source staged:7 "$WORK/baseB.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 check "wrong base, positional (ram)" ram "" --expect INTEGRITY \
   "$WORK/baseB.bin" "$WORK/patchA_pos.tmd" "$O" "$SLOT"
 
@@ -227,6 +246,10 @@ check "metadata within limits (nor, write block 8)" nor "$WORK/targetA.bin" \
   --write-block 8 "$WORK/baseA.bin" "$WORK/meta_ok.tmd" "$O" "$SLOT"
 check "guardrail (nor)" nor "" --expect GUARDRAIL --no-writes \
   "$WORK/baseA.bin" "$WORK/meta_big.tmd" "$O" "$SLOT"
+check "guardrail, staged in pieces of 7 (nor)" nor "" --expect GUARDRAIL --no-writes \
+  --source staged:7 "$WORK/baseA.bin" "$WORK/meta_big.tmd" "$O" "$SLOT"
+check "metadata within limits, staged in pieces of 1 (nor)" nor "$WORK/targetA.bin" \
+  --source staged:1 "$WORK/baseA.bin" "$WORK/meta_ok.tmd" "$O" "$SLOT"
 # TFLM_ABI carries the model's TFLite schema version, 3 for every current
 # converter; the default firmware loads it and nothing newer.
 patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/meta_abi3.tmd" --tflm-abi 3
@@ -269,21 +292,41 @@ check "COPY/ADD patch, copy/add compiled out (ram)" rampos "" --expect UNSUPPORT
   "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 check "positional patch, positional only (ram)" rampos "$WORK/targetA.bin" \
   "$WORK/baseA.bin" "$WORK/patchA_pos.tmd" "$O" "$SLOT"
+# tmd_apply() applies COPY/ADD patches only: positional chunks are read from
+# memory.
+check "positional patch, staged (nor, positional chunks compiled in)" norlegacy "" \
+  --expect UNSUPPORTED --no-writes --source staged:7 \
+  "$WORK/baseA.bin" "$WORK/patchA_pos.tmd" "$O" "$SLOT"
+
+echo "[signature] TMD_FEAT_VERIFY_SIG with the test port's stand-in verifier"
+# The port's verify_patch() takes the patch in memory, so a staged patch is
+# refused (fail closed) until a verifier reads through the source.
+check "signature check, from memory (nor)" norsig "$WORK/targetA.bin" \
+  "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+check "signature check, staged: refused (nor)" norsig "" --expect SIGNATURE --no-writes \
+  --source staged:7 "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 
 echo "[malformed] crafted COPY/ADD patches (nor)"
 # Crafted patches (craft_patch.py ca-*). Header, length and whole-patch CRC
 # problems are found before the slot is erased; record problems are found
 # during the build, which leaves the active slot as it was.
+# Each runs from memory and from a source staged in pieces of 7 bytes.
+SOURCES="memory staged:7"
 for c in ca-encodings ca-lz4-window ca-meta-unknown; do
   "$PY" "$HERE/craft_patch.py" "$c" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
-  check "$c (nor)" nor "$WORK/baseA.bin" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+  for src in $SOURCES; do
+    check "$c (nor, $src)" nor "$WORK/baseA.bin" --source "$src" \
+      "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+  done
 done
 for c in ca-patch-crc:INTEGRITY ca-short:HDR ca-reserved-flag:UNSUPPORTED ca-algo:UNSUPPORTED \
   ca-meta-len:HDR ca-meta-wrong-len:HDR ca-meta-duplicate:HDR ca-meta-truncated:HDR \
   ca-target-too-big:PARAM ca-base-too-big:PARAM; do
   "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
-  check "${c%%:*} (nor)" nor "" --expect "${c#*:}" --no-writes \
-    "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+  for src in $SOURCES; do
+    check "${c%%:*} (nor, $src)" nor "" --expect "${c#*:}" --no-writes --source "$src" \
+      "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+  done
 done
 # base_len bounds every COPY, so it must fit the slot in every build, not only
 # where the base digest is checked.
@@ -309,7 +352,10 @@ for c in ca-varint-overlong:HDR ca-varint-overflow:HDR ca-varint-truncated:HDR \
   ca-rle-odd:HDR ca-add-past-end:HDR ca-copy-past-base:PARAM ca-copy-wrap:PARAM \
   ca-past-target:PARAM ca-cursor-short:HDR ca-lz4-over-window:HDR ca-target-digest:INTEGRITY; do
   "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
-  check "${c%%:*} (nor)" nor "" --expect "${c#*:}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+  for src in $SOURCES; do
+    check "${c%%:*} (nor, $src)" nor "" --expect "${c#*:}" --source "$src" \
+      "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+  done
 done
 
 # Records whose offset + length wraps past 2^32 (craft_patch.py). Without
@@ -357,6 +403,19 @@ echo "[restart] a build that failed part-way, then the same patch again, as afte
 for op in 1 3 6; do
   check "restart after failure at operation $op (nor, write block 8)" nor "$WORK/targetA.bin" \
     --expect FLASH --retry --fail-op "$op" --write-block 8 \
+    "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+done
+
+echo "[staged] a staged source whose read fails, then the same patch again"
+# With pieces of 1 byte each read returns one byte. The core reads the header,
+# then the whole patch for its CRC, then the metadata and records, so read 1
+# is in the header, read 100 in the CRC pass (nothing is written by then), and
+# a read past one and a half patch lengths in the build.
+LEN_A=$(wc -c <"$WORK/patchA.tmd")
+for r in 1 100 $((LEN_A * 3 / 2 + 40)); do
+  if [ "$r" -le "$LEN_A" ]; then WRITES=--no-writes; else WRITES=--writes; fi
+  check "read $r of a staged patch fails (nor, write block 8)" nor "$WORK/targetA.bin" \
+    --expect FLASH --retry --fail-read "$r" "$WRITES" --source staged:1 --write-block 8 \
     "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 done
 

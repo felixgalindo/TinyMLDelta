@@ -134,7 +134,8 @@ bool holds_target(const Setup& s, const Bytes& patch) {
 void corrupt_case(const Setup& s, const Bytes& patch, bool early, size_t index,
                   Tally& t) {
   reset_device(s, s.cfg);
-  int st = apply_checked(patch.data(), patch.size(), s.slot, early);
+  int st =
+      apply_checked(patch.data(), patch.size(), s.slot, early ? kWritesNone : kWritesAny);
   t.cases++;
   if (st < 0) return fail(t, index, "slot checks failed (above)");
   if (tmd_nor_get_stats().rejected != 0) return fail(t, index, kRefused);
@@ -197,7 +198,7 @@ void power_case(const Setup& s, const Bytes& patch, uint32_t at, bool torn,
   if (memcmp(src_before.data(), slot_bytes(0), s.slot) != 0) {
     return fail(t, index, "power loss: the source slot was modified");
   }
-  if (!nor_sectors_ok(before, tmd_nor_get_stats(), s.slot, 0, false)) {
+  if (!nor_sectors_ok(before, tmd_nor_get_stats(), s.slot, 0, kWritesAny)) {
     return fail(t, index, "power loss: sector checks failed (above)");
   }
   if (tmd_nor_get_stats().rejected != 0) return fail(t, index, kRefused);
@@ -215,7 +216,7 @@ void power_case(const Setup& s, const Bytes& patch, uint32_t at, bool torn,
    * but when the target starts with the base, it still matches and the patch
    * is built again into the other slot. Either way the target ends up active. */
   g_nor_cfg.power_fail_at = 0;
-  st = apply_checked(patch.data(), patch.size(), s.slot, false);
+  st = apply_checked(patch.data(), patch.size(), s.slot, kWritesAny);
   if (st < 0) return fail(t, index, "reapply: slot checks failed (above)");
   if (tmd_nor_get_stats().rejected != 0) return fail(t, index, kRefused);
   if (!count_status(t, index, st)) return;
@@ -231,7 +232,8 @@ void power_case(const Setup& s, const Bytes& patch, uint32_t at, bool torn,
 
 void power_fail(const Setup& s, const Bytes& patch, Tally& t) {
   reset_device(s, s.cfg);
-  if (apply_checked(patch.data(), patch.size(), s.slot, false) != TMD_STATUS_OK) return;
+  if (apply_checked(patch.data(), patch.size(), s.slot, kWritesAny) != TMD_STATUS_OK)
+    return;
   uint32_t events = tmd_nor_get_stats().events; /* the last one is the flip */
   for (uint32_t at = 1; at <= events; ++at) {
     power_case(s, patch, at, false, events, t);
@@ -289,7 +291,7 @@ int main(int argc, char** argv) {
 
   /* The unchanged patch must apply; otherwise no case means anything. */
   reset_device(s, s.cfg);
-  int st = apply_checked(patch.data(), patch.size(), s.slot, false);
+  int st = apply_checked(patch.data(), patch.size(), s.slot, kWritesAny);
   if (st != TMD_STATUS_OK || !holds_target(s, patch)) {
     fprintf(stderr, "the unchanged patch does not apply to exactly the target (%s)\n",
             st < 0 ? "slot checks" : status_name(st));

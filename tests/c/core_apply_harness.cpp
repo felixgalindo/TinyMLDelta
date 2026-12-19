@@ -12,16 +12,26 @@
  *                    the second update builds into the slot that holds the base
  *   --retry          the first apply must return the --expect status; then apply
  *                    the same patch again, as after a reset, and it must succeed
- *                    (with --fail-op, only the Nth call fails, so the retry runs
- *                    on whatever the failed build left in the inactive slot)
+ *                    (with --fail-op or --fail-read, only the Nth call fails, so
+ *                    the retry runs on whatever the failed build left in the
+ *                    inactive slot)
  *   --write-block N  write-block size in bytes (default 1). On the RAM port it
  *                    only sets the write block the layout reports to the core.
+ *   --source SRC     how the core gets the patch: `memory` (default) through
+ *                    tmd_apply_patch_from_memory(), or `staged:N` through
+ *                    tmd_apply() with a source that returns at most N bytes a
+ *                    read, its pieces ending at multiples of N; every read must
+ *                    lie within the patch (harness_common.h)
+ *   --fail-read N    with a staged source, the Nth read (counted over every
+ *                    apply in the run) fails
  * NOR port build only (-DTMD_TEST_PORT_NOR, see ports/tmd_port_nor.h):
  *   --old FILE       program FILE into slot B first, as an older model
  *   --lenient        SPI-NOR-like programming: AND bits, re-programming allowed
  *   --fail-op N      make the Nth erase or program call fail
  *   --no-writes      the apply must not erase or program anything (for
  *                    rejections that must come before the build starts)
+ *   --writes         the apply must erase or program something (for failures
+ *                    that must come during the build)
  *
  * Checked on every apply, whatever the status:
  *   - the bytes of the source (active) slot are unchanged;
@@ -64,9 +74,10 @@ int parse_status(const char* s) {
 
 int usage(const char* prog) {
   fprintf(stderr,
-          "usage: %s [--expect STATUS] [--then PATCH | --retry] [--write-block N]\n"
-          "          [--old FILE] [--lenient] [--fail-op N] [--no-writes] <base.bin> "
-          "<patch.tmd> <out.bin> <slot_size>\n",
+          "usage: %s [--expect STATUS] [--then PATCH | --retry]\n"
+          "          [--source memory|staged:N] [--fail-read N] [--write-block N]\n"
+          "          [--old FILE] [--lenient] [--fail-op N] [--no-writes | --writes]\n"
+          "          <base.bin> <patch.tmd> <out.bin> <slot_size>\n",
           prog);
   return 2;
 }
@@ -77,7 +88,7 @@ int main(int argc, char** argv) {
   int expect = TMD_STATUS_OK;
   const char* then_path = nullptr;
   bool retry = false;
-  bool no_writes = false;
+  Writes writes = kWritesAny;
 #ifdef TMD_TEST_PORT_NOR
   tmd_nor_config cfg;
   const char* old_path = nullptr;
@@ -91,10 +102,11 @@ int main(int argc, char** argv) {
       retry = true;
       continue;
     }
-    if (opt == "--lenient" || opt == "--no-writes") {
+    if (opt == "--lenient" || opt == "--no-writes" || opt == "--writes") {
 #ifdef TMD_TEST_PORT_NOR
       if (opt == "--lenient") cfg.lenient = true;
-      if (opt == "--no-writes") no_writes = true;
+      if (opt == "--no-writes") writes = kWritesNone;
+      if (opt == "--writes") writes = kWritesSome;
       continue;
 #else
       return usage(argv[0]);
@@ -107,6 +119,18 @@ int main(int argc, char** argv) {
       if (expect < 0) return usage(argv[0]);
     } else if (opt == "--then") {
       then_path = val;
+    } else if (opt == "--source") {
+      std::string src = val;
+      if (src == "memory") {
+        g_source.piece = 0;
+      } else if (src.compare(0, 7, "staged:") == 0) {
+        g_source.piece = (uint32_t)strtoul(src.c_str() + 7, nullptr, 10);
+        if (g_source.piece == 0) return usage(argv[0]);
+      } else {
+        return usage(argv[0]);
+      }
+    } else if (opt == "--fail-read") {
+      g_source.fail_read = (uint32_t)strtoul(val, nullptr, 10);
 #ifndef TMD_TEST_PORT_NOR
     } else if (opt == "--write-block") {
       ram_write_block = (uint32_t)strtoul(val, nullptr, 10);
@@ -123,6 +147,10 @@ int main(int argc, char** argv) {
     }
   }
   if (argc - i != 4 || (retry && then_path)) return usage(argv[0]);
+  if (g_source.fail_read != 0 && g_source.piece == 0) {
+    fprintf(stderr, "--fail-read needs a staged source\n");
+    return 2;
+  }
 
   std::vector<unsigned char> base = read_file(argv[i]);
   std::vector<unsigned char> patch = read_file(argv[i + 1]);
@@ -154,19 +182,19 @@ int main(int argc, char** argv) {
   g_layout.write_block = ram_write_block;
 #endif
 
-  int st = apply_checked(patch.data(), patch.size(), slot, no_writes);
+  int st = apply_checked(patch.data(), patch.size(), slot, writes);
   if (retry && st >= 0) {
     if (st != expect || st == TMD_STATUS_OK) {
       fprintf(stderr, "first apply returned %s, expected %s before the retry\n",
               status_name(st), status_name(expect));
       return 1;
     }
-    st = apply_checked(patch.data(), patch.size(), slot, no_writes);
+    st = apply_checked(patch.data(), patch.size(), slot, kWritesAny);
     expect = TMD_STATUS_OK;
   }
   if (then_path && st == TMD_STATUS_OK) {
     patch = read_file(then_path);
-    st = apply_checked(patch.data(), patch.size(), slot, no_writes);
+    st = apply_checked(patch.data(), patch.size(), slot, writes);
   } else if (then_path) {
     fprintf(stderr, "first patch failed (%s), --then patch not applied\n",
             status_name(st));

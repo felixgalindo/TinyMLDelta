@@ -1,6 +1,6 @@
 /**
  * @file fuzz_apply.cpp
- * @brief libFuzzer target: the core's apply entry point on the NOR-flash test
+ * @brief libFuzzer target: the core's apply entry points on the NOR-flash test
  *        port, built with the default features and LZ4.
  *
  * Input: [options u8][base_len u16 LE][base][patch]
@@ -9,16 +9,22 @@
  *                  the header, metadata and record checks
  *   options bit 1  write block 8 instead of 1
  *   options bit 2  lenient (SPI-NOR-like) flash
+ *   options bit 3  also apply the patch with tmd_apply() from a staged source,
+ *                  on a fresh device, in pieces of 1, 7, 64 or 1025 bytes
+ *                  (bits 4-5); it must return the same status and leave the
+ *                  same bytes in both slots as the apply from memory
  *
  * The base goes into slot A (cut to the input and the 16 KiB slot) and the
- * patch is applied. Any of these aborts, which the fuzzer reports:
+ * patch is applied from memory. Any of these aborts, which the fuzzer reports:
  *   - apply_checked() finds the source slot changed or written, a sector
  *     erased twice, or the active slot moved on failure (harness_common.h);
  *   - the port refused a flash call (unaligned, out of range, or programming
  *     a block twice on strict flash);
  *   - a status outside tmd_status_t;
  *   - success, but the new active slot does not match the patch's target
- *     length and digest.
+ *     length and digest;
+ *   - with bit 3, the staged apply read outside the patch, or ended
+ *     differently from the apply from memory.
  * Sanitizers report memory and undefined-behaviour errors.
  *
  * Built with -DTMD_FUZZ_STANDALONE it has a main() that runs each file named
@@ -30,6 +36,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 #include "tinymldelta.h"
@@ -43,6 +50,7 @@
 namespace {
 
 const uint32_t kSlot = 16384;
+const uint32_t kPieces[4] = {1, 7, 64, 1025};
 
 void require(bool ok, const char* what) {
   if (!ok) {
@@ -79,7 +87,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   cfg.lenient = (options & 4u) != 0;
   tmd_nor_setup(cfg, base, base_len, nullptr, 0);
 
-  int st = apply_checked(patch.data(), patch.size(), kSlot, false);
+  g_source.piece = 0;
+  int st = apply_checked(patch.data(), patch.size(), kSlot, kWritesAny);
   require(st >= 0, "slot checks failed (above)");
   require(st < kStatusCount, "the core returned an unknown status");
   require(tmd_nor_get_stats().rejected == 0, "the port refused a flash call (above)");
@@ -90,6 +99,22 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     require(target_len <= kSlot, "applied a target larger than the slot");
     require(g_nor_crc32(slot_bytes(active_slot()), target_len) == le32(patch.data() + 44),
             "applied, but the slot does not match the target digest");
+  }
+
+  if ((options & 8u) != 0) {
+    /* Both slots are adjacent in the simulated device. */
+    std::vector<unsigned char> device(slot_bytes(0), slot_bytes(0) + 2 * kSlot);
+    const uint8_t active = active_slot();
+    tmd_nor_setup(cfg, base, base_len, nullptr, 0);
+    g_source.piece = kPieces[(options >> 4) & 3u];
+    int staged = apply_checked(patch.data(), patch.size(), kSlot, kWritesAny);
+    g_source.piece = 0;
+    require(staged >= 0, "staged: slot or source checks failed (above)");
+    require(tmd_nor_get_stats().rejected == 0, "staged: the port refused a flash call");
+    require(staged == st, "staged: a different status from the apply from memory");
+    require(active_slot() == active, "staged: a different active slot");
+    require(memcmp(device.data(), slot_bytes(0), device.size()) == 0,
+            "staged: different slot bytes from the apply from memory");
   }
   return 0;
 }

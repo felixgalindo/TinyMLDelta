@@ -10,9 +10,10 @@
  *   • Metadata TLV block (`tmd_meta_tlv_t`)
  *   • Per-chunk descriptors (`tmd_chunk_hdr_t`)
  *
- * The TinyMLDelta core (`tinymldelta_core.c`) consumes this format
- * directly without modifying it. All fields are *little-endian* and
- * `packed` so that patches can be streamed or stored exactly as-is.
+ * All fields are *little-endian*. The packed structs give the layout and
+ * its size; the core (`tinymldelta_core.c`) reads each field byte by byte
+ * through the patch source (tmd_patch_src_t), and never casts patch bytes to
+ * these structs, so the patch needs no alignment and can stay in storage.
  *
  * Author:  Felix Galindo
  * License: Apache-2.0

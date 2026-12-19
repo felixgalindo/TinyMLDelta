@@ -301,6 +301,16 @@ static void g_nor_log(const char* fmt, ...) {
 }
 #endif
 
+#if TMD_FEAT_VERIFY_SIG
+/* A stand-in verifier for builds with TMD_FEAT_VERIFY_SIG: it checks no
+ * signature and accepts every call, so only the core can refuse a patch. */
+static bool g_nor_verify(const uint8_t* patch, size_t patch_len) {
+  (void)patch;
+  (void)patch_len;
+  return true;
+}
+#endif
+
 // =============================================================================
 // Port struct + C linkage exports
 // =============================================================================
@@ -311,6 +321,9 @@ static const tmd_ports_t g_nor_ports = {
     .flash_read = g_nor_read,
 #if TMD_FEAT_CRC32
     .crc32 = g_nor_crc32,
+#endif
+#if TMD_FEAT_VERIFY_SIG
+    .verify_patch = g_nor_verify,
 #endif
     .get_active_slot = g_nor_get_active,
     .set_active_slot = g_nor_set_active,

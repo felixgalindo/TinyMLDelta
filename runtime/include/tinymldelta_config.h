@@ -137,6 +137,13 @@
 #ifndef TMD_SCRATCH_SZ
 #define TMD_SCRATCH_SZ 1024
 #endif
+/* Patch read buffer: the core reads the patch through tmd_patch_src_t.read()
+ * into a buffer of this many bytes on the stack. A RAW ADD payload goes
+ * straight into the slot writer's buffer instead. Larger means fewer read()
+ * calls; at least 1. */
+#ifndef TMD_READ_SZ
+#define TMD_READ_SZ 64
+#endif
 /* LZ4 (TMD_FEAT_LZ4TINY) decode window: max decoded bytes per LZ4 positional
  * chunk or ADD record, and the size of a static buffer. Each LZ4 payload is
  * an independent block whose decoded size fits this buffer, so back-references

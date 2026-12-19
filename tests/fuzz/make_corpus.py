@@ -5,8 +5,9 @@ Each seed is [options u8][base_len u16 LE][base][patch] (see fuzz_apply.cpp):
 - valid patches from PatchGen: edits with metadata, growth, shrink, LZ4 (with
   the lz4 package), and the committed TFLite models in examples/posix/, each
   with the trailer CRC recomputed at write blocks 1 and 8, on lenient flash,
-  and once as sent;
-- every COPY/ADD case of tests/c/craft_patch.py, valid and malformed.
+  staged in pieces (each seed a different piece size), and once as sent;
+- every COPY/ADD case of tests/c/craft_patch.py, valid and malformed, also staged in
+  pieces of 7 bytes.
 
 Seeds are deterministic: the same files on every run.
 
@@ -32,7 +33,12 @@ sys.path.insert(0, os.path.join(ROOT, "tests", "c"))
 import craft_patch  # noqa: E402
 
 SLOT = 16384  # fuzz_apply.cpp's slot size
-RECRC, WB8, LENIENT = 0x01, 0x02, 0x04
+RECRC, WB8, LENIENT, STAGED = 0x01, 0x02, 0x04, 0x08
+
+
+def piece(index: int) -> int:
+    """Option bits 4-5: the staged source's piece size, 1, 7, 64 or 1025 bytes."""
+    return (index % 4) << 4
 
 
 def rnd(n: int, rng_seed: int) -> bytes:
@@ -97,9 +103,9 @@ def main() -> None:
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     count = 0
-    for name, base, target, options in pairs():
+    for i, (name, base, target, options) in enumerate(pairs()):
         patch = patchgen(base, target, options)
-        for opts in (RECRC, RECRC | WB8, RECRC | LENIENT, 0):
+        for opts in (RECRC, RECRC | WB8, RECRC | LENIENT, RECRC | STAGED | piece(i), 0):
             with open(os.path.join(out, f"{name}-{opts:02x}"), "wb") as f:
                 f.write(seed(opts, base, patch))
             count += 1
@@ -108,7 +114,7 @@ def main() -> None:
         patch = craft_patch.craft(case, base, SLOT)
         if len(patch) > MAX_SEED:
             continue  # run_core_tests.sh applies it; as a seed it slows every run
-        opts = 0 if case == "ca-patch-crc" else RECRC
+        opts = (0 if case == "ca-patch-crc" else RECRC) | STAGED | piece(1)
         with open(os.path.join(out, case), "wb") as f:
             f.write(seed(opts, base, patch))
         count += 1

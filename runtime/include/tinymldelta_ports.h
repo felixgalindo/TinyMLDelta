@@ -40,7 +40,7 @@ extern "C" {
  *
  * During patching:
  *    active   = currently used model
- *    inactive = copy of active, then patched into new version
+ *    inactive = where the update builds the new model
  *
  * addr: byte offset into flash
  * size: length of slot in bytes (must match between A/B)
@@ -59,7 +59,7 @@ typedef struct {
  *   - meta_addr/meta_size: a reserved region; the core does not use it
  *   - write_block: the flash's write-block size
  *
- * The core uses these values to copy slots atomically and safely.
+ * The core uses these values to find, erase and write the slots.
  */
 typedef struct {
   tmd_slot_t slotA;     /**< Primary model slot */
