@@ -131,6 +131,9 @@ def apply_patch(base: bytes, patch: bytes, lz4_window: int = 4096) -> bytes:
         raise ValueError(f"unsupported version {v}")
     if flags & 0x0001:  # FLAG_COPYADD alone: the old COPY/ADD layout
         raise ValueError("old COPY/ADD patches are no longer supported")
+    if _HS + mlen > len(patch):
+        raise ValueError("metadata runs past the patch")
+    _check_meta(patch[_HS : _HS + mlen])
     if len(base) != blen:
         raise ValueError(f"base length {len(base)} != header base_len {blen}")
     if algo == 1 and _crc_digest(base) != bchk[:4]:
@@ -140,6 +143,33 @@ def apply_patch(base: bytes, patch: bytes, lz4_window: int = 4096) -> bytes:
     if algo == 1 and _crc_digest(out) != tchk[:4]:
         raise ValueError("target digest mismatch")
     return out
+
+
+# Value length of each metadata tag the core interprets.
+_META_LEN = {1: 4, 2: 2, 3: 4, 4: 4}
+
+
+def _check_meta(meta: bytes) -> None:
+    """Reject a metadata block the core rejects (tmd_parse_meta): it must be
+    whole [tag][len][value] entries, and a standard tag (1-4) has its exact
+    length and appears at most once. Other tags are skipped."""
+    seen = set()
+    i = 0
+    while i < len(meta):
+        if len(meta) - i < 2:
+            raise ValueError("metadata truncated inside a TLV header")
+        tag, ln = meta[i], meta[i + 1]
+        i += 2
+        if ln > len(meta) - i:
+            raise ValueError(f"metadata truncated: TLV tag {tag} runs past meta_len")
+        i += ln
+        if tag not in _META_LEN:
+            continue
+        if ln != _META_LEN[tag]:
+            raise ValueError(f"metadata TLV tag {tag} has the wrong length ({ln})")
+        if tag in seen:
+            raise ValueError(f"metadata TLV tag {tag} repeated")
+        seen.add(tag)
 
 
 def _apply_records(base: bytes, patch: bytes, lz4_window: int) -> bytes:
@@ -157,7 +187,8 @@ def _apply_records(base: bytes, patch: bytes, lz4_window: int) -> bytes:
         raise ValueError(f"unsupported flags 0x{flags:04x}")
     if mlen > end - _HS:
         raise ValueError("metadata runs past the records")
-    # 4. Metadata: the guardrails are the core's business; the oracle skips it.
+    # 4. Metadata TLVs well formed; the guardrails are the device's business.
+    _check_meta(patch[_HS : _HS + mlen])
     # 5. Base digest.
     if len(base) != blen:
         raise ValueError(f"base length {len(base)} != header base_len {blen}")

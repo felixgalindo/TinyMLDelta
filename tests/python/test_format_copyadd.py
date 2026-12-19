@@ -351,3 +351,78 @@ def test_old_copyadd_is_rejected(tmp_path):
         pg.validate_patch_file(str(p), 1)
     with pytest.raises(ValueError, match="old COPY/ADD"):
         apply_patch(base, patch)
+
+
+# --- metadata TLVs ---------------------------------------------------------- #
+
+# Each is rejected by the core with TMD_STATUS_ERR_HDR (tmd_parse_meta).
+BAD_META = [
+    (b"\x01\x02\x00\x10", "wrong length"),  # REQ_ARENA_BYTES is u32, not 2 bytes
+    (b"\x02\x02\x03\x00" * 2, "repeated"),  # TFLM_ABI twice
+    (b"\x02\x02\x03\x00\x05", "truncated"),  # ends inside a TLV header
+    (b"\x05\x04\x01\x02", "truncated"),  # a value that runs past meta_len
+]
+# Tags the core does not interpret are skipped, at any length, repeated or not.
+SKIPPED_META = b"\x05\x03abc" + b"\x05\x01z" + b"\x1f\x00" + b"\x80\x06vendor"
+
+
+def _with_meta(patch: bytes, meta: bytes) -> bytes:
+    """The patch with `meta` in place of its metadata (a COPY/ADD patch is
+    resealed)."""
+    hdr = bytearray(patch[:HS])
+    old_len = struct.unpack(pg.HDR_FMT, patch[:HS])[7]
+    struct.pack_into("<H", hdr, HS - 4, len(meta))  # meta_len, before flags
+    if patch[78] & pg.FLAG_RECORDS:
+        return _seal(bytes(hdr) + meta + patch[HS + old_len : -4])
+    return bytes(hdr) + meta + patch[HS + old_len :]
+
+
+def _positional_patch(make_patch):
+    base, target, _ = _records_patch(make_patch)
+    return base, target, make_patch(base, target, extra=["--format", "positional"])
+
+
+@pytest.mark.parametrize("meta,why", BAD_META)
+@pytest.mark.parametrize("fmt", ["copyadd", "positional"])
+def test_malformed_metadata_rejected(make_patch, tmp_path, fmt, meta, why):
+    """The reference applier and PatchGen's validator reject what the core
+    rejects."""
+    base, _target, patch = (_records_patch if fmt == "copyadd" else _positional_patch)(make_patch)
+    bad = _with_meta(patch, meta)
+    with pytest.raises(ValueError, match=why):
+        apply_patch(base, bad)
+    p = tmp_path / "bad.tmd"
+    p.write_bytes(bad)
+    with pytest.raises(ValueError, match=why):
+        pg.validate_patch_file(str(p), struct.unpack(pg.HDR_FMT, bad[:HS])[2])
+
+
+@pytest.mark.parametrize("fmt", ["copyadd", "positional"])
+def test_unknown_and_vendor_tags_skipped(make_patch, tmp_path, fmt):
+    base, target, patch = (_records_patch if fmt == "copyadd" else _positional_patch)(make_patch)
+    ok = _with_meta(patch, SKIPPED_META)
+    assert apply_patch(base, ok) == target
+    p = tmp_path / "ok.tmd"
+    p.write_bytes(ok)
+    pg.validate_patch_file(str(p), struct.unpack(pg.HDR_FMT, ok[:HS])[2])
+
+
+def test_patchgen_metadata_parser():
+    assert pg.parse_metadata(b"") == {}
+    assert pg.parse_metadata(pg.encode_metadata(4096, 3, 0x1234ABCD, 0x5678)) == {
+        0x01: struct.pack("<I", 4096),
+        0x02: struct.pack("<H", 3),
+        0x03: struct.pack("<I", 0x1234ABCD),
+        0x04: struct.pack("<I", 0x5678),
+    }
+    assert pg.parse_metadata(SKIPPED_META) == {}
+    for meta, why in BAD_META:
+        with pytest.raises(ValueError, match=why):
+            pg.parse_metadata(meta)
+
+
+def test_patchgen_refuses_to_write_malformed_metadata(tmp_path):
+    out = tmp_path / "p.tmd"
+    with pytest.raises(ValueError, match="wrong length"):
+        pg.write_records_patch(str(out), bytes(100), bytes(99) + b"\x01", meta=BAD_META[0][0])
+    assert not out.exists() and not list(tmp_path.glob("*.tmp"))

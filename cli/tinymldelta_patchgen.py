@@ -386,6 +386,7 @@ def parse_records(buf: bytes, lz4_window: Optional[int] = None) -> List[Tuple[An
     pos = hs + meta_len
     if pos > end:
         raise ValueError("truncated: metadata runs past the records")
+    parse_metadata(buf[hs:pos])
 
     records: List[Tuple[Any, ...]] = []
     produced = 0
@@ -583,6 +584,45 @@ def describe_metadata(values: Dict[str, int], derived: Dict[str, int], why_none:
     return "\n".join([head] + lines)
 
 
+#: Value length of each tag the device core interprets.
+META_VALUE_LEN = {
+    TMD_META_REQ_ARENA_BYTES: 4,
+    TMD_META_TFLM_ABI: 2,
+    TMD_META_OPSET_HASH: 4,
+    TMD_META_IO_HASH: 4,
+}
+
+
+def parse_metadata(meta: bytes) -> Dict[int, bytes]:
+    """The standard TLVs of a metadata block, as {tag: value}.
+
+    Applies the device core's rules (docs/wire-format.md): the block is a whole
+    number of [tag][len][value] entries, and each standard tag (1-4) has its
+    exact length and appears at most once. Other tags are skipped. Raises
+    ValueError where the core would reject the patch.
+    """
+    out: Dict[int, bytes] = {}
+    i = 0
+    while i < len(meta):
+        if len(meta) - i < 2:
+            raise ValueError("metadata truncated inside a TLV header")
+        tag, ln = meta[i], meta[i + 1]
+        i += 2
+        if ln > len(meta) - i:
+            raise ValueError(f"metadata truncated: TLV tag {tag} runs past meta_len")
+        value = meta[i : i + ln]
+        i += ln
+        want = META_VALUE_LEN.get(tag)
+        if want is None:
+            continue
+        if ln != want:
+            raise ValueError(f"metadata TLV tag {tag} has the wrong length ({ln}, not {want})")
+        if tag in out:
+            raise ValueError(f"metadata TLV tag {tag} repeated")
+        out[tag] = value
+    return out
+
+
 def encode_metadata(req_arena: int, tflm_abi: int, opset_hash: int, io_hash: int) -> bytes:
     """The metadata TLVs for these values; a value of 0 leaves its TLV out."""
     meta = bytearray()
@@ -746,6 +786,9 @@ def validate_patch_file(path: str, expected_chunks: int, lz4_window: Optional[in
         raise ValueError(f"header chunks_n={chunks_n} != written {expected_chunks}")
     has_crc = 1 if algo == ALGO_CRC32 else 0
     pos = hs + meta_len
+    if pos > len(buf):
+        raise ValueError("truncated: metadata runs past the patch")
+    parse_metadata(buf[hs:pos])
     cs = struct.calcsize(CHUNK_FMT)
     for i in range(chunks_n):
         if pos + cs > len(buf):
