@@ -108,7 +108,8 @@ run `clang-format -i` and `ruff format` on the files you change, or let
    reviewable: under about 600 changed lines outside tests and generated files,
    split if it grows past that.
 6. Changes to the wire format or to `tmd_ports_t` need a note in the pull
-   request, because they affect every port and every deployed device.
+   request, because they affect every port and every deployed device. A
+   wire-format change also updates [docs/wire-format.md](docs/wire-format.md).
 
 ## Add a platform port
 

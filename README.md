@@ -98,7 +98,7 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
   — robust to serialization offset shifts and model growth (architecture updates);
   built with erase-first, whole-block writes, so they work on NOR flash. A NOR-flash
   device builds with `TMD_FEAT_LEGACY_CHUNKS=0`, which compiles the positional path
-  out and rejects positional patches before writing anything (1,152 B of code on
+  out and rejects positional patches before writing anything (1,160 B of code on
   Cortex-M4, from `tests/size/measure_size.sh`). PatchGen's default stays positional until ADD payloads can be
   compressed, because raw ADD payloads make compressible updates larger.
 - Base-slot digest verification (`TMD_FEAT_VERIFY_BASE`, default on)
@@ -233,11 +233,17 @@ python3 run_demo.py        # train → update → infer
 
 ## Wire format
 
+This section describes positional chunks, which PatchGen writes by default and
+the device core applies. [docs/wire-format.md](docs/wire-format.md) specifies
+every body. The COPY/ADD format has varint COPY/ADD records, compressed ADD
+payloads and a whole-patch CRC; PatchGen writes it with `--format copyadd`, and
+the device core does not apply it yet.
+
 ### Patch header (`tmd_hdr_t`, packed, little-endian)
 
 ```c
 typedef struct __attribute__((packed)) {
-    uint8_t  v;               // format version (always 1)
+    uint8_t  v;               // format version: 1
     uint8_t  algo;            // 0=NONE, 1=CRC32, 2=SHA256, 3=CMAC
     uint16_t chunks_n;        // number of diff chunks
     uint32_t base_len;        // expected base model size

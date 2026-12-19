@@ -12,7 +12,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the quality bar and
 
 | Path | What |
 |------|------|
-| `runtime/include/`, `runtime/src/` | The on-device core and its public headers. `tinymldelta_internal.h` is the wire format; `tinymldelta_ports.h` is the platform interface. |
+| `runtime/include/`, `runtime/src/` | The on-device core and its public headers. `tinymldelta_internal.h` is the wire format (specified in `docs/wire-format.md`); `tinymldelta_ports.h` is the platform interface. |
 | `cli/` | PatchGen and the TFLite metadata helper. |
 | `tests/python/` | pytest suite; `applier.py` is a pure-Python reference applier used as the oracle. |
 | `tests/c/` | C unit tests, the integration harness, and test ports in `tests/c/ports/`. |
@@ -43,7 +43,8 @@ Run the tests before and after a change, and report the counts.
 - Validate every length and offset read from a patch with arithmetic that
   cannot overflow, before use.
 - Changing the wire format or `tmd_ports_t` affects every port and deployed
-  device: call it out explicitly in the pull request.
+  device: call it out explicitly in the pull request, and update
+  `docs/wire-format.md` for a wire-format change.
 - Every number in a document must come from a committed script, with the
   command next to it.
 - Update the affected documentation and `CHANGELOG.md` in the same change.

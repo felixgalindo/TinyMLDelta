@@ -36,6 +36,13 @@ and releases will be tagged with a stated wire-format compatibility policy
   is an `#error`.
 - PatchGen re-parses a COPY/ADD patch before writing it out
   (`validate_copyadd_file`), as it did for positional patches.
+- The COPY/ADD format in PatchGen (`--format copyadd`) and the Python reference
+  applier, specified in `docs/wire-format.md`: COPY/ADD records with varint
+  fields, ADD payloads in RAW, RLE or LZ4 (whichever is smallest), and one
+  CRC-32 over the whole patch instead of a CRC per record. PatchGen keeps the
+  record count within u16 and re-parses each patch before writing it. The device
+  core does not apply COPY/ADD yet and rejects it as an unknown version, before
+  any flash write.
 
 ### Changed
 
@@ -71,6 +78,8 @@ and releases will be tagged with a stated wire-format compatibility policy
 - The C integration tests build the NOR port without the positional path, as a
   NOR port should be built; clang-tidy and `measure_size.sh` add that
   configuration.
+- The Python reference applier rejects an old COPY/ADD ADD payload that is not
+  RAW, as the core does.
 
 ### Removed
 
