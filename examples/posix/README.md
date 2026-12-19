@@ -53,7 +53,9 @@ cd ../examples/posix
 4. Builds the POSIX demo app (`demo_apply`) using Clang
 5. Creates a simulated flash image (`flash.bin`) with the base model in both
    slots, and removes `active_slot.txt`, so slot A is active
-6. Applies the patch to the inactive slot, slot B, and flips to it
+6. Applies the patch to the inactive slot, slot B, and flips to it;
+   `demo_apply` reads `patch.tmd` through `tmd_apply()`, in pieces, rather
+   than loading it into RAM
 7. Verifies that Slot B matches the exact target model
 
 ---
