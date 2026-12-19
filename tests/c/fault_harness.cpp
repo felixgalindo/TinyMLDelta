@@ -40,6 +40,7 @@
  * License: Apache-2.0
  */
 #include <csetjmp>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -86,6 +87,16 @@ void fail(Tally& t, size_t index, const char* why) {
   t.failures++;
 }
 
+/* Count a status the core returned; false for one it should never return. */
+bool count_status(Tally& t, size_t index, int st) {
+  if (st < 0 || st >= kStatusCount) {
+    fail(t, index, "the core returned an unknown status");
+    return false;
+  }
+  t.by_status[st]++;
+  return true;
+}
+
 void reset_device(const Setup& s, const tmd_nor_config& cfg) {
   tmd_nor_setup(cfg, s.base.data(), s.base.size(), s.has_old ? s.old.data() : nullptr,
                 s.old.size());
@@ -123,8 +134,7 @@ void corrupt_case(const Setup& s, const Bytes& patch, bool early, size_t index,
   int st = apply_checked(patch.data(), patch.size(), s.slot, early);
   t.cases++;
   if (st < 0) return fail(t, index, "slot checks failed (above)");
-  t.by_status[st]++;
-  if (st != TMD_STATUS_OK) return;
+  if (!count_status(t, index, st) || st != TMD_STATUS_OK) return;
   if (early) return fail(t, index, "applied; expected a rejection before any write");
   if (!holds_target(s, patch))
     return fail(t, index, "applied, but not exactly the target");
@@ -145,7 +155,7 @@ void bit_flips(const Setup& s, const Bytes& patch, bool recrc, Tally& t) {
 void truncations(const Setup& s, const Bytes& patch, bool recrc, Tally& t) {
   size_t cut_end = recrc ? patch.size() - 4 : patch.size(); /* body, or whole patch */
   for (size_t len = 0; len < cut_end; ++len) {
-    Bytes p(patch.begin(), patch.begin() + (long)len);
+    Bytes p(patch.begin(), patch.begin() + (std::ptrdiff_t)len);
     if (recrc) append_crc(p);
     corrupt_case(s, p, !recrc, len, t);
   }
@@ -197,7 +207,7 @@ void power_case(const Setup& s, const Bytes& patch, uint32_t at, bool torn,
   g_nor_cfg.power_fail_at = 0;
   st = apply_checked(patch.data(), patch.size(), s.slot, false);
   if (st < 0) return fail(t, index, "reapply: slot checks failed (above)");
-  t.by_status[st]++;
+  if (!count_status(t, index, st)) return;
   if (!flipped && st != TMD_STATUS_OK) return fail(t, index, "reapply did not succeed");
   if (!holds_target(s, patch)) {
     return fail(t, index, "after the reapply: not exactly the target");
