@@ -60,6 +60,13 @@ and releases will be tagged with a stated wire-format compatibility policy
   valgrind and coverage CI jobs run it.
 - The NOR test port can cut the power during a chosen erase, program or flip
   call, and the shared harness code is in `tests/c/harness_common.h`.
+- A code-size budget: `tests/size/budget.txt` gives each configuration of
+  `measure_size.sh` its largest allowed code size (2,048 B for the defaults,
+  2,560 B with LZ4), and `measure_size.sh --check` fails over it.
+- A libFuzzer target on the apply entry point (`tests/fuzz/`), with a
+  deterministic seed corpus. `run_all.sh` replays the seeds.
+- CI jobs: the C tests built `-m32`; the Cortex-M4 cross-compile with the size
+  budget; 60 seconds of fuzzing under ASan and UBSan.
 
 ### Changed
 
@@ -173,3 +180,6 @@ and releases will be tagged with a stated wire-format compatibility policy
   they failed with `-Werror`.
 - The `scattered` C test case seeded its edits from Python's string hash, which
   changes per process, so it tested a different target on every run.
+- The fault tests took any rejection as correct, so a core that made an
+  unaligned or repeated flash write before rejecting a patch passed. They now
+  fail when the test port refuses a flash call.

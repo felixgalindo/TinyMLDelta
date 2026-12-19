@@ -30,7 +30,8 @@ Optional:
 | All tests (Python, C unit, C integration, C fault tests, example self-tests) | `tests/run_all.sh` |
 | The same under AddressSanitizer and UndefinedBehaviorSanitizer | `SAN=1 tests/run_all.sh` |
 | Format check, lint and static analysis (clang-format, ruff, mypy, clang-tidy, cppcheck) | `tests/lint/run_lint.sh` |
-| Core code size on Cortex-M4 | `tests/size/measure_size.sh` |
+| Core code size on Cortex-M4, against the budget | `tests/size/measure_size.sh --check` |
+| Fuzz the apply entry point (clang with libFuzzer) | `tests/fuzz/run_fuzz.sh 60` |
 
 The scripts honour `CC`, `CXX`, `MAKE` and `PY`, so you can pick tools
 explicitly, for example `CC=clang CXX=clang++ PY=.venv/bin/python tests/run_all.sh`.
@@ -64,7 +65,9 @@ CI enforces most of this; reviewers check the rest.
 - Core line coverage must not drop. CI fails below 70%; the floor rises to 90%
   once the core rewrite (roadmap M1) lands.
 - If a change affects code size, include the before and after output of
-  `tests/size/measure_size.sh`.
+  `tests/size/measure_size.sh`. CI fails a configuration over its budget in
+  `tests/size/budget.txt`; raise a budget only with the reason in the pull
+  request.
 
 Some of these describe where the core is heading rather than where it is:
 roadmap M1 replaces the struct casts and the remaining unchecked arithmetic.

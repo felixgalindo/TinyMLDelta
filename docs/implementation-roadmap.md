@@ -55,8 +55,9 @@ Shipped since the previous roadmap:
   (1.8): the core rejects a model larger than the slot before any flash
   operation, and PatchGen refuses one with `--slot-size`.
 - The corruption matrix (2.2) and power-fail injection (2.3) run in CI
-  (`tests/c/run_fault_tests.sh`) and pass without core changes. The fuzz
-  target in 2.2 is still to do.
+  (`tests/c/run_fault_tests.sh`) and pass without core changes. CI also fuzzes
+  the apply entry point (2.2), runs the C tests built 32-bit, and fails when
+  the Cortex-M4 code size exceeds `tests/size/budget.txt` (2.4).
 
 Known problems this roadmap fixes:
 
@@ -103,9 +104,9 @@ rejected on it. M1 is done when COPY/ADD patches pass the simulator and the
 | # | Task | Notes |
 |---|------|-------|
 | 2.1 | **NOR-semantics flash simulator as the default test port** | Programming only clears bits, erase is per sector, writes honour alignment. Replaces the RAM-like port in the C tests. First version: `tests/c/ports/tmd_port_nor.h`, which runs every case as a COPY/ADD patch; positional patches, which need RAM-like storage, run on the RAM port. The Zephyr port (4.1) is also tested on `native_sim` against Zephyr's flash simulator with explicit erase enabled; its default 1-byte write block needs a devicetree overlay to test alignment. |
-| 2.2 | **Corruption matrix and fuzz target** | Flip every bit of a set of valid patches; each result must be rejected or produce the exact target. Add a libFuzzer target on the apply entry point under ASan/UBSan. Matrix done: `tests/c/run_fault_tests.sh` flips every bit and truncates at every length for four COPY/ADD patches, as sent (all rejected before any write) and with the trailer CRC recomputed (rejected or exactly the target). The fuzz target is still to do. |
+| 2.2 | **Corruption matrix and fuzz target** | Flip every bit of a set of valid patches; each result must be rejected or produce the exact target. Add a libFuzzer target on the apply entry point under ASan/UBSan. Matrix done: `tests/c/run_fault_tests.sh` flips every bit and truncates at every length for four COPY/ADD patches, as sent (all rejected before any write) and with the trailer CRC recomputed (rejected or exactly the target). Fuzz target done: `tests/fuzz/fuzz_apply.cpp`, 60 seconds per CI run from a seed corpus. |
 | 2.3 | **Power-fail injection** | Abort at every flash operation in turn, restart, and assert the active slot is always exactly the base or exactly the target. Done: the NOR simulator cuts the power during each erase, program and flip call, with the call not done and torn, then the patch is applied again (`tests/c/run_fault_tests.sh`). A patch whose target starts with its base is applied a second time if power fails just after the flip, because the base digest still matches; the target ends up active either way. |
-| 2.4 | **32-bit run and cross-compile** | Run the C tests on a 32-bit target (QEMU Cortex-M or `-m32`). Cross-compile with `arm-none-eabi-gcc` and fail CI if code size exceeds a per-config budget. |
+| 2.4 | **32-bit run and cross-compile** | Run the C tests on a 32-bit target (QEMU Cortex-M or `-m32`). Cross-compile with `arm-none-eabi-gcc` and fail CI if code size exceeds a per-config budget. Done: CI builds the C tests with `-m32`, and `tests/size/measure_size.sh --check` fails over `tests/size/budget.txt`. QEMU Cortex-M is not used. |
 | 2.5 | **Trained int8 model fixture** | One pinned base/target pair from a real fine-tune, to catch patch-size regressions. No training in CI. |
 | 2.6 | **Port-conformance suite** | A small test program any port can run on-target: erase/write/read semantics, flip atomicity, full apply. |
 

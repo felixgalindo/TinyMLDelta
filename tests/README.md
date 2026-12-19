@@ -25,7 +25,12 @@ can be reproduced locally.
 | `c/ports/tmd_port_ram.h` | RAM-backed test port, for positional patches, which rewrite bytes in place |
 | `c/common.sh` | Shared compiler settings and the strict warning set |
 | `lint/run_lint.sh` | Format check (clang-format, ruff format), ruff, mypy, clang-tidy and cppcheck |
-| `size/measure_size.sh` | Core code size on Cortex-M4 per feature configuration |
+| `size/measure_size.sh` | Core code size on Cortex-M4 per feature configuration; `--check` fails over `size/budget.txt` |
+| `size/budget.txt` | The largest allowed code size of each configuration: 2,048 B for the defaults and 2,560 B with LZ4, today's size plus about 15% for the others |
+| `python/test_size_budget.py` | The budget check: within the committed budget, over it, a configuration without one, an unknown one (needs `arm-none-eabi-gcc`) |
+| `fuzz/fuzz_apply.cpp` | libFuzzer target on the apply entry point (NOR port, default features and LZ4). Input: options, base, patch; an option recomputes the trailer CRC. Aborts on a failed slot check, a flash call the port refused, an unknown status, or a success whose slot does not match the target digest |
+| `fuzz/make_corpus.py` | 48 deterministic seeds: PatchGen patches and every COPY/ADD case of `c/craft_patch.py` |
+| `fuzz/run_fuzz.sh` | Replays the seeds without libFuzzer, or fuzzes for N seconds with clang's libFuzzer |
 | `run_all.sh` | Every test suite, as CI runs them (except valgrind) |
 
 The two `examples/*/` reference implementations (`capability_envelope`,
@@ -34,9 +39,10 @@ exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
 POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
-Current counts: 130 pytest, 86 C unit checks, 142 C integration cases, 32 fault
-checks (20,882 corrupt patches and 160 power-loss cases), 3 example self-tests.
-Counted with the `lz4` and `tflite` packages installed.
+Current counts: 136 pytest, 86 C unit checks, 142 C integration cases, 32 fault
+checks (20,882 corrupt patches and 160 power-loss cases), 48 fuzz seeds replayed,
+3 example self-tests. Counted with the `lz4` and `tflite` packages and
+`arm-none-eabi-gcc` installed; without the compiler the 6 budget tests skip.
 
 ## Run locally
 
@@ -53,7 +59,8 @@ Then:
 tests/run_all.sh                       # everything
 SAN=1 tests/run_all.sh                 # C tests under ASan + UBSan
 tests/lint/run_lint.sh                 # format check, lint and static analysis
-tests/size/measure_size.sh             # needs arm-none-eabi-gcc
+tests/size/measure_size.sh --check     # sizes and budget; needs arm-none-eabi-gcc
+tests/fuzz/run_fuzz.sh 60              # fuzz for 60 s; needs clang with libFuzzer
 python -m pytest tests/python -q --cov --cov-config=tests/.coveragerc
 ```
 
@@ -72,6 +79,9 @@ their own Makefile flags (`-std=c99 -Wall -Wextra`).
 | `c-valgrind` | unit tests, examples, core integration and fault tests under valgrind (`--leak-check=full`) |
 | `c-coverage` | unit, integration and fault tests built `--coverage`; gcovr HTML artifact; fails below 70% core line coverage |
 | `lint` | `tests/lint/run_lint.sh` with every tool required |
+| `c-32bit` | unit, integration and fault tests built `-m32`, so `size_t` is 32 bits as on the device |
+| `size` | the core cross-compiled for Cortex-M4 in every configuration with the strict warnings; fails over `tests/size/budget.txt` |
+| `fuzz` | `fuzz/run_fuzz.sh 60`: libFuzzer with ASan and UBSan from the seed corpus; uploads any crash input |
 
 ## Notes
 
