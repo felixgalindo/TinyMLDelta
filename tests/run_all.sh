@@ -51,4 +51,10 @@ else
   PY="$PY" "$HERE/c/run_core_tests.sh"
 fi
 
+echo; echo "== C fault tests (corruption matrix, power loss) =="
+if [ -n "$san_c" ]; then
+  CFLAGS="$san_c" CXXFLAGS="$san_cxx" PY="$PY" "$HERE/c/run_fault_tests.sh"
+else
+  PY="$PY" "$HERE/c/run_fault_tests.sh"
+fi
 echo; echo "ALL LOCAL TESTS PASSED"

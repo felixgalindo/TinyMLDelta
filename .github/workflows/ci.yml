@@ -54,6 +54,7 @@ jobs:
             make -C examples/$ex clean
           done
           CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_core_tests.sh
+          CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_fault_tests.sh
 
   c-valgrind:
     name: C tests under valgrind
@@ -64,7 +65,7 @@ jobs:
         with: { python-version: "3.11" }
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: python -m pip install lz4 tflite
-      - name: Unit tests, examples and core under valgrind
+      - name: Unit tests, examples, core and fault tests under valgrind
         env:
           RUNNER: "valgrind --error-exitcode=1 --leak-check=full --errors-for-leak-kinds=definite -q"
         run: |
@@ -75,6 +76,7 @@ jobs:
             make -C examples/$ex clean
           done
           tests/c/run_core_tests.sh
+          tests/c/run_fault_tests.sh
 
   c-coverage:
     name: C core coverage (gcovr)
@@ -88,7 +90,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: python -m pip install lz4 tflite gcovr==8.4
-      - name: Run unit and core tests with coverage instrumentation
+      - name: Run unit, core and fault tests with coverage instrumentation
         env:
           CFLAGS: "-std=c99 -O0 -g --coverage"
           CXXFLAGS: "-std=c++11 -O0 -g --coverage"
@@ -97,6 +99,7 @@ jobs:
           set -e
           tests/c/run_unit_tests.sh
           tests/c/run_core_tests.sh
+          tests/c/run_fault_tests.sh
       - name: Core line coverage (fails below the floor)
         run: |
           mkdir -p cov-html
