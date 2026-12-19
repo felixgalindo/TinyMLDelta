@@ -657,7 +657,9 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
   (void)next_chunk_idx;
 #endif
 
+#if TMD_FEAT_RLE
   uint8_t scratch[TMD_SCRATCH_SZ];
+#endif
 
   /* Apply chunks. */
   for (uint32_t idx = 0; idx < hdr->chunks_n; ++idx) {
@@ -676,8 +678,8 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
             (unsigned)ch->enc,
             (unsigned)ch->has_crc);
 
-    uint32_t crc_val = 0;
 #if TMD_FEAT_CRC32
+    uint32_t crc_val = 0;
     if (ch->has_crc) {
       if (off + 4 > patch_len) {
         TMD_LOG("TinyMLDelta: not enough data for chunk CRC idx=%lu\n",
@@ -731,6 +733,9 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
                 (unsigned long)addr, (unsigned)ch->len);
         return TMD_STATUS_ERR_FLASH;
       }
+      /* With RLE and LZ4 both compiled out, their branches below are both
+       * "return TMD_STATUS_ERR_UNSUPPORTED", which is intended. */
+      /* NOLINTNEXTLINE(bugprone-branch-clone) */
     } else if (ch->enc == 1) { /* RLE: range-check, then stream decode -> flash */
 #if TMD_FEAT_RLE
       uint32_t dec_len = tmd_rle_decoded_len(enc_data, ch->len);

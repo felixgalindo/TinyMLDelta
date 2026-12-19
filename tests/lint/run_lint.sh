@@ -15,6 +15,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 cd "$ROOT"
+# shellcheck source=../c/common.sh
+. "$ROOT/tests/c/common.sh"
 
 RUFF="${RUFF:-ruff}"
 MYPY="${MYPY:-mypy}"
@@ -22,9 +24,12 @@ CLANG_TIDY="${CLANG_TIDY:-clang-tidy}"
 CPPCHECK="${CPPCHECK:-cppcheck}"
 TIDY_EXTRA_ARGS="${TIDY_EXTRA_ARGS:-}"
 
-# Feature configurations analysed; together they reach every TMD_FEAT_* branch.
+# Feature configurations clang-tidy analyses, each with the strict warning set
+# from tests/c/common.sh: the defaults, everything on, and everything off.
+# Together they reach both sides of every #if in runtime/src.
 CONFIGS="
--DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1 -DTMD_FEAT_VERIFY_SIG=1 -DTMD_ENFORCE_IO_HASH=1"
+-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1 -DTMD_FEAT_VERIFY_SIG=1 -DTMD_ENFORCE_IO_HASH=1
+-DTMD_FEAT_LOG=0 -DTMD_FEAT_RLE=0 -DTMD_FEAT_VERIFY_BASE=0 -DTMD_FEAT_JOURNAL=0 -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1"
 
 have() { command -v "$1" >/dev/null 2>&1; }
 missing() {
@@ -47,8 +52,8 @@ if have "$CLANG_TIDY"; then
     echo "config: ${defines:-(defaults)}"
     # defines and TIDY_EXTRA_ARGS hold several words each.
     # shellcheck disable=SC2086
-    "$CLANG_TIDY" --quiet runtime/src/tinymldelta_core.c -- \
-      -std=c99 -I runtime/include $defines $TIDY_EXTRA_ARGS
+    "$CLANG_TIDY" --quiet runtime/src/*.c -- \
+      -std=c99 $TMD_WARN_CFLAGS -I runtime/include $defines $TIDY_EXTRA_ARGS
   done <<EOF
 $CONFIGS
 EOF
