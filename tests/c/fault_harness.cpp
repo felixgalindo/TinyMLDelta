@@ -30,7 +30,9 @@
  *
  * Every apply also gets the slot checks of apply_checked() (harness_common.h):
  * the source slot's bytes and sectors are untouched, no sector is erased twice,
- * and the active slot flips only on success. "Exactly the target" means the
+ * and the active slot flips only on success. And the port must never refuse a
+ * flash call (unaligned, out of range, or a block programmed twice): a
+ * rejection is only right when the core itself rejected the patch. "Exactly the target" means the
  * patch's target_len equals the target's length and the slot holds its bytes.
  *
  * Prints one summary line with the count of each status. Exit 0 when every
@@ -78,6 +80,7 @@ struct Tally {
 };
 
 const int kPowerLost = -2;
+const char* const kRefused = "the port refused a flash call (above)";
 const size_t kShownFailures = 5;
 
 void fail(Tally& t, size_t index, const char* why) {
@@ -134,6 +137,7 @@ void corrupt_case(const Setup& s, const Bytes& patch, bool early, size_t index,
   int st = apply_checked(patch.data(), patch.size(), s.slot, early);
   t.cases++;
   if (st < 0) return fail(t, index, "slot checks failed (above)");
+  if (tmd_nor_get_stats().rejected != 0) return fail(t, index, kRefused);
   if (!count_status(t, index, st) || st != TMD_STATUS_OK) return;
   if (early) return fail(t, index, "applied; expected a rejection before any write");
   if (!holds_target(s, patch))
@@ -196,6 +200,7 @@ void power_case(const Setup& s, const Bytes& patch, uint32_t at, bool torn,
   if (!nor_sectors_ok(before, tmd_nor_get_stats(), s.slot, 0, false)) {
     return fail(t, index, "power loss: sector checks failed (above)");
   }
+  if (tmd_nor_get_stats().rejected != 0) return fail(t, index, kRefused);
   /* Only a torn flip (the marker written, the call cut off) changes the slot. */
   bool flipped = active_slot() == 1;
   if (flipped && !(torn && at == flip_at)) {
@@ -212,6 +217,7 @@ void power_case(const Setup& s, const Bytes& patch, uint32_t at, bool torn,
   g_nor_cfg.power_fail_at = 0;
   st = apply_checked(patch.data(), patch.size(), s.slot, false);
   if (st < 0) return fail(t, index, "reapply: slot checks failed (above)");
+  if (tmd_nor_get_stats().rejected != 0) return fail(t, index, kRefused);
   if (!count_status(t, index, st)) return;
   if (!flipped && st != TMD_STATUS_OK) return fail(t, index, "reapply did not succeed");
   /* A refused reapply must not touch slot 0, the previous model. */
