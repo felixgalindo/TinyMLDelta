@@ -42,6 +42,10 @@ if [ -z "$FUZZ_SECONDS" ]; then
     -c "$HERE/fuzz_apply.cpp" -o "$WORK/fuzz.o"
   # shellcheck disable=SC2086
   $CXX $CXXFLAGS "$WORK/core.o" "$WORK/fuzz.o" -o "$WORK/fuzz_apply"
+  # The libFuzzer build has no main(); check that it compiles too.
+  # shellcheck disable=SC2086
+  $CXX $CXXFLAGS $TMD_STD_CXXFLAGS $TMD_WARN_CXXFLAGS $FEATS $INC -fsyntax-only \
+    "$HERE/fuzz_apply.cpp"
   ${RUNNER:-} "$WORK/fuzz_apply" "$WORK"/seeds/*
   exit 0
 fi

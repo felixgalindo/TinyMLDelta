@@ -21,11 +21,11 @@
 namespace {
 
 #ifdef TMD_TEST_PORT_NOR
-const uint8_t* slot_bytes(uint8_t idx) { return tmd_nor_slot(idx); }
-uint8_t active_slot() { return tmd_nor_active(); }
+inline const uint8_t* slot_bytes(uint8_t idx) { return tmd_nor_slot(idx); }
+inline uint8_t active_slot() { return tmd_nor_active(); }
 #else
-const uint8_t* slot_bytes(uint8_t idx) { return tmd_mem_slot(idx); }
-uint8_t active_slot() { return tmd_mem_active(); }
+inline const uint8_t* slot_bytes(uint8_t idx) { return tmd_mem_slot(idx); }
+inline uint8_t active_slot() { return tmd_mem_active(); }
 #endif
 
 const char* const kStatusNames[] = {"OK",          "PARAM",     "HDR",
@@ -33,11 +33,11 @@ const char* const kStatusNames[] = {"OK",          "PARAM",     "HDR",
                                     "UNSUPPORTED", "SIGNATURE", "INTERNAL"};
 const int kStatusCount = (int)(sizeof(kStatusNames) / sizeof(kStatusNames[0]));
 
-const char* status_name(int st) {
+inline const char* status_name(int st) {
   return (st >= 0 && st < kStatusCount) ? kStatusNames[st] : "?";
 }
 
-std::vector<unsigned char> read_file(const char* path) {
+inline std::vector<unsigned char> read_file(const char* path) {
   FILE* f = fopen(path, "rb");
   if (!f) {
     perror(path);
@@ -61,8 +61,8 @@ std::vector<unsigned char> read_file(const char* path) {
  * it: no erase or program call touched the source slot `src`, no sector was
  * erased more than once, and with `no_writes` nothing was erased or programmed.
  */
-bool nor_sectors_ok(const tmd_nor_stats& before, const tmd_nor_stats& after, size_t slot,
-                    uint8_t src, bool no_writes) {
+inline bool nor_sectors_ok(const tmd_nor_stats& before, const tmd_nor_stats& after,
+                           size_t slot, uint8_t src, bool no_writes) {
   bool ok = true;
   size_t per_slot = slot / g_nor_cfg.sector_size;
   for (size_t s = 0; s < after.erases.size(); ++s) {
@@ -96,8 +96,8 @@ bool nor_sectors_ok(const tmd_nor_stats& before, const tmd_nor_stats& after, siz
  * failure. On the NOR port also nor_sectors_ok(). Returns the core's status,
  * or -1 if an invariant broke (the reason is printed).
  */
-int apply_checked(const unsigned char* patch, size_t patch_len, size_t slot,
-                  bool no_writes) {
+inline int apply_checked(const unsigned char* patch, size_t patch_len, size_t slot,
+                         bool no_writes) {
   uint8_t src = active_slot();
   std::vector<uint8_t> src_before(slot_bytes(src), slot_bytes(src) + slot);
 #ifdef TMD_TEST_PORT_NOR
