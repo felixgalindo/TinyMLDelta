@@ -55,6 +55,7 @@ jobs:
           done
           CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_core_tests.sh
           CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_fault_tests.sh
+          CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/conformance/run_conformance.sh
 
   c-valgrind:
     name: C tests under valgrind
@@ -65,7 +66,7 @@ jobs:
         with: { python-version: "3.11" }
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: python -m pip install lz4 tflite
-      - name: Unit tests, examples, core and fault tests under valgrind
+      - name: Unit tests, examples, core, fault and conformance tests under valgrind
         env:
           RUNNER: "valgrind --error-exitcode=1 --leak-check=full --errors-for-leak-kinds=definite -q"
         run: |
@@ -77,6 +78,7 @@ jobs:
           done
           tests/c/run_core_tests.sh
           tests/c/run_fault_tests.sh
+          tests/conformance/run_conformance.sh
 
   c-coverage:
     name: C core coverage (gcovr)
@@ -133,7 +135,7 @@ jobs:
         with: { python-version: "3.11" }
       - run: sudo apt-get update && sudo apt-get install -y gcc-multilib g++-multilib
       - run: python -m pip install lz4 tflite
-      - name: Unit, core and fault tests with a 32-bit size_t
+      - name: Unit, core, fault and conformance tests with a 32-bit size_t
         env:
           CFLAGS: "-m32 -O1 -g"
           CXXFLAGS: "-m32 -O1 -g"
@@ -142,6 +144,7 @@ jobs:
           tests/c/run_unit_tests.sh
           tests/c/run_core_tests.sh
           tests/c/run_fault_tests.sh
+          tests/conformance/run_conformance.sh
 
   size:
     name: Cortex-M4 cross-compile and code-size budget
