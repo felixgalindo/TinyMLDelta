@@ -1,0 +1,15 @@
+# Largest allowed code (.text) of tinymldelta_core.o on Cortex-M4 (-Os), per
+# configuration id of measure_size.sh. `tests/size/measure_size.sh --check`
+# fails when a configuration is over its budget or has none; CI runs it.
+#
+# defaults and lz4 are the project's size targets: at most 2,048 B for the
+# default build and 2,560 B with LZ4 (plus its 4 KiB window in .bss, which the
+# budget does not count). The others are their size when
+# the budget was set plus about 15%, rounded up to 256 B, to catch accidental
+# growth (legacy 2,016 B, posonly 1,100 B, log 2,524 B with arm-none-eabi-gcc
+# 13.3). Raise a budget only with the reason in the pull request.
+defaults 2048
+lz4      2560
+legacy   2304
+posonly  1280
+log      2816
