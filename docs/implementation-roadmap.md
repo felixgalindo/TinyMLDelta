@@ -1,69 +1,211 @@
 # TinyMLDelta — Implementation Roadmap
 
-Consolidated change list from the architecture-update / benchmarking work. Grouped
-by component and priority. Design principle throughout: **the on-device core stays
-small (~2 KB), dormant outside updates, ~1 KB apply RAM, and every new capability
-is opt-in** — apps that don't need a feature link/provision nothing.
+This roadmap covers the work needed to make TinyMLDelta correct on real flash,
+honest about what it delivers, and easy to adopt. It replaces the earlier P0–P3
+list; the items from that list which have not shipped are carried forward here.
 
-Priority: **P0** correctness, **P1** architecture updates, **P2** efficiency &
-security, **P3** evaluation & paper.
+Design principle, unchanged: **the on-device core stays small, is dormant outside
+updates, and every capability beyond the basic apply path is opt-in.**
+
+Priorities follow from where a small patch matters most: devices that pay for
+every byte they receive, such as battery-powered sensors on BLE, LoRaWAN or
+NB-IoT links, cellular devices on metered plans, and fleets that update several
+models or per-device variants. Correctness on real flash comes first, then the
+Zephyr port, apply from staged storage, and energy measurements.
+
+## Where things stand
+
+Shipped since the previous roadmap:
+
+- PatchGen splits regions larger than 65,535 bytes and writes patches atomically
+  through a temporary file; positional patches are also re-parsed and validated
+  before the rename.
+- The core verifies the active slot against the patch's base digest before apply.
+- COPY/ADD patches: copy-matching differ in PatchGen, sequential build of the
+  inactive slot in the core (`TMD_FEAT_COPYADD`).
+- LZ4 backend (`TMD_FEAT_LZ4TINY`) and an opt-in authenticity hook
+  (`TMD_FEAT_VERIFY_SIG`).
+- Ports: an ESP32 reference port (`examples/esp32/`, ESP-IDF, not yet run on a
+  device) and a contributed STM32L4 bare-metal port
+  (`examples/stm32l4_sensortile/`, tested on hardware). The STM32L4 port keeps
+  a flash page in RAM, which is why it works on NOR flash where the core's
+  write pattern alone does not (see below).
+
+Known problems this roadmap fixes:
+
+| Problem | Effect |
+|---------|--------|
+| The core writes the inactive slot at arbitrary offsets and lengths, and programs bytes that are not erased | Corrupts the model on NOR flash, where programming can only clear bits and writes must be aligned blocks (4 bytes on nRF52, 8 on STM32L4). The positional path overwrites the copied slot in place; the COPY/ADD path never erases the slot, so from the second update on it programs over the previous model. Both report success, because the target digest is not checked. Only a port that keeps a page in RAM works today (`examples/stm32l4_sensortile/`); the ESP32 port has no such cache and is affected. Fixed by 1.1, 1.3 and 1.10. |
+| The target digest in the header is never checked | A bad write or a corrupted patch is not detected before the slot flip. |
+| Chunk CRCs cover payloads only | A flipped bit in a chunk header or the patch header goes undetected. |
+| Four range checks can wrap in 32-bit arithmetic | A malformed patch can pass a range check: chunk `off + len` against the slot size in the RAW, RLE and LZ4 paths, and ADD `off + len` against the patch length where `size_t` is 32 bits. |
+| The journal is written per chunk but never used to resume | Extra flash erases for no benefit (the ESP32 port erases a 4 KiB sector per chunk); the documented resume behaviour does not exist. |
+| Guardrails pass when metadata is absent | A patch with no TLVs skips every compatibility check, and PatchGen emits none by default. |
+| The whole patch must be in memory | Unusable when the transport delivers fragments and RAM is small. |
+| The headline patch size comes from a synthetic weight nudge | No committed results from trained, int8-quantized models. |
+| A/B apply rewrites the whole inactive slot | The README's flash-wear claim is wrong for this mode. |
 
 ---
 
-## P0 — Correctness / safety (do first; unblocks everything)
+## M0 — Contributors first
 
-| # | Change | Where | Notes |
-|---|--------|-------|-------|
-| 1 | **Fix uint16 chunk-length overflow** — split any region > 65,535 B into sub-chunks (or widen `len` to u32) | PatchGen (`tinymldelta_patchgen.py` step 8) | Currently `struct.pack` crashes *after* the header is written → silently truncated/corrupt patch. Blocks all model-growth / arch measurement. |
-| 2 | **Atomic/validated patch write** — write to temp + validate (re-parse, check chunk count) before finalizing; fail loudly | PatchGen | Symptom surfaced by #1: a crashed run left a 377 B "valid-looking" file. Never emit a partial patch. |
-| 3 | **Base-slot digest verification** — before apply, check active slot matches header `base_chk` | Core (`tinymldelta_core.c`) | Paper Exp 6 lists "base digest mismatch detection is planned." Prevents applying a patch to the wrong base. |
+| # | Task |
+|---|------|
+| 0.1 | The STM32L4 SensorTile port, the first port tested on real flash, is merged. Its pull-request CI run (2026-10-14) failed before any job started, which GitHub attributes to a workflow file issue; find out why, so pull requests from forks get CI. |
+| 0.2 | Once the port-conformance suite (2.6) exists, ask the port's author to run it, so the port is verified the same way as the others. |
 
-## P1 — Architecture updates (the main feature)
+## M1 — Correctness (wire format v2)
 
-| # | Change | Where | Notes |
-|---|--------|-------|-------|
-| 4 | **COPY/ADD opcode patch format** — `COPY[src_off,len]` from active slot + `ADD[literal]`; subsumes overwrite-chunks | PatchGen format + Core apply loop | Solves the FlatBuffer offset-cascade (Wall A). Device stays dumb/flat; ~+100 LOC, same 1 KB RAM. See `docs/architecture-updates.md`. |
-| 5 | **Copy-matching differ** (VCDIFF/bsdiff-style suffix matching) to emit COPY ops | PatchGen | Finds shifted weight buffers automatically; model-agnostic; O(n) is fine off-device. |
-| 6 | **Sequential slot-B build** from the opcode stream | Core | Retires the separate copy-then-overwrite pass; handles model growth/shrink naturally. |
-| 7 | **`MAX_MODEL_BYTES` / slot-capacity check** — reject targets larger than slot B before transmit | PatchGen TLV + Core/config | So a too-big model fails up front, not mid-apply. |
-| 8 | **Reframe guardrails to "accept within envelope"** — opset ⊆ linked set, arena ≤ provisioned, IO compatible | Core guardrail checks + config | Today they reject *any* change. Opset becomes a subset/superset check (not strict hash equality). See `docs/capability-envelope.md`. |
-| 9 | **Capability descriptor** — firmware declares its envelope (ops, max arena, max model, I/O flexibility) | config / build | The thing PatchGen checks each patch against. |
+1.2, 1.3, 1.4 and 1.8 change the wire format, so they ship together as format
+version 2. The others can land on their own.
 
-## P2 — Efficiency & security
+| # | Task | Where | Notes |
+|---|------|-------|-------|
+| 1.1 | **Verify the written slot against the target digest before the flip** | Core | Read back the inactive slot and compare. Reject and leave the active slot unchanged on mismatch. |
+| 1.2 | **Integrity over the whole patch** | PatchGen + core | One CRC32 over header, metadata and all records, checked before any flash write. For staged apply (4.2) it is computed incrementally and checked before the flip. |
+| 1.3 | **Sequential build becomes the only default apply path** | PatchGen + core | PatchGen always emits COPY/ADD. Positional chunks move behind `TMD_FEAT_LEGACY_CHUNKS` (default off) or are removed; see open decisions. |
+| 1.4 | **Compressed ADD payloads** | PatchGen + core | ADD is RAW-only today. Allow RLE and LZ4 so making COPY/ADD the default does not make patches larger. Consider varint lengths for COPY records. |
+| 1.5 | **Overflow-safe bounds checks** | Core | Use subtraction-form or 64-bit comparisons at every range check. |
+| 1.6 | **Remove the per-chunk journal from the core** | Core + ports | Recovery model is: the active slot is never touched, and an interrupted build restarts. The journal port hooks stay optional, for resuming a staged apply (4.2). Affects the POSIX, ESP32 and STM32L4 ports. |
+| 1.7 | **Fail-closed guardrails** | Core + PatchGen | Firmware declares which TLVs are mandatory (`TMD_REQUIRE_META`); a patch missing one is rejected. PatchGen emits metadata by default for `.tflite` inputs, including in COPY/ADD patches, whose writer emits none today. |
+| 1.8 | **Slot-capacity check** | PatchGen TLV + core | Reject a target larger than the slot before transmit and again before apply. |
+| 1.9 | **Document the flip contract for ports** | `tinymldelta_ports.h`, POSIX port | `set_active_slot` must be atomic under power loss. Fix the POSIX port to write a temp file and rename. |
+| 1.10 | **Erase first, then write whole blocks in order** | Core + ports | The core erases the inactive slot before building it and writes through a small buffer that emits only aligned, whole write blocks in increasing address order, so every byte is programmed once into erased flash. The port reports its write-block size. Ports no longer need a page cache. |
 
-| # | Change | Where | Notes |
-|---|--------|-------|-------|
-| 10 | **In-place / copy-on-write apply (optional mode)** — write only changed sectors + small rollback journal | Core + ports | The honest flash-wear fix: A/B copy currently writes a *full model* per update regardless of patch size. True wear reduction needs single-slot in-place (trades atomicity complexity). Keep A/B as default. |
-| 11 | **`SCHEMA_VERSION` opaque TLV gate** + expose carried schema blob to the app | Core | Mechanism only — opaque version compare like opset/arena; never parse schema. See `docs/io-schema-integration.md`. |
-| 12 | **Optional `schema/` helper module** — reference versioned I/O schema format + PatchGen stamp flag + tiny C parser | new module *beside* core | Paved path without coupling the ~2 KB core. App owns semantics. |
-| 13 | **SHA-256 / AES-CMAC / COSE signatures** | Core + PatchGen | Already on roadmap; header digest fields are already 32 B. |
+## M2 — Tests and CI
 
-## P3 — Evaluation
+Written alongside M1, tests first. On the 2.1 simulator the current core
+corrupts the slot with positional patches, and with COPY/ADD patches once the
+inactive slot holds an older model; the bit flips in 2.2 also go undetected.
+M1 is done when format-v2 patches pass both.
 
-| # | Change | Where | Notes |
-|---|--------|-------|-------|
-| 14 | **Arch scenarios in bench** (add-class, widen, prune, add-layer) with **trained** models | `bench/` | Untrained models inflate diffs via zero-buffer dedup — must train. |
-| 15 | **Benchmark COPY/ADD vs byte-diff vs structure-aware** on arch changes | `bench/` | Hard numbers behind the design. |
-| 16 | **Finish full S1–S4 run** for clean weight/quant numbers | `bench/` | In progress. |
+| # | Task | Notes |
+|---|------|-------|
+| 2.1 | **NOR-semantics flash simulator as the default test port** | Programming only clears bits, erase is per sector, writes honour alignment. Replaces the RAM-like port in the C tests. The Zephyr port (4.1) is also tested on `native_sim` against Zephyr's flash simulator with explicit erase enabled; its default 1-byte write block needs a devicetree overlay to test alignment. |
+| 2.2 | **Corruption matrix and fuzz target** | Flip every bit of a set of valid patches; each result must be rejected or produce the exact target. Add a libFuzzer target on the apply entry point under ASan/UBSan. |
+| 2.3 | **Power-fail injection** | Abort at every flash operation in turn, restart, and assert the active slot is always exactly the base or exactly the target. |
+| 2.4 | **32-bit run and cross-compile** | Run the C tests on a 32-bit target (QEMU Cortex-M or `-m32`). Cross-compile with `arm-none-eabi-gcc` and fail CI if code size exceeds a per-config budget. |
+| 2.5 | **Trained int8 model fixture** | One pinned base/target pair from a real fine-tune, to catch patch-size regressions. No training in CI. |
+| 2.6 | **Port-conformance suite** | A small test program any port can run on-target: erase/write/read semantics, flip atomicity, full apply. |
+
+## M3 — Honest numbers and documentation
+
+| # | Task | Notes |
+|---|------|-------|
+| 3.1 | **Re-run the S1–S4 scenarios with the fixed PatchGen and commit the results** | Trained ResNet-8, float32 and int8, with bsdiff and detools baselines. |
+| 3.2 | **Replace the README headline** | Show best case (head-only), typical (fine-tune) and worst case (full re-quantization), and say when a delta does not pay off. |
+| 3.3 | **Correct the README claims** | Flash wear in A/B mode; where the UNO Q demo applies the patch; journaling; the "On the roadmap" list, which this document replaces. Add the storage budget (two slots plus patch staging), which the README does not state. |
+| 3.4 | **Publish measured footprint** | Code size per config and peak stack, from a committed script. First measurement, with `arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -std=c99 -Iruntime/include -c runtime/src/tinymldelta_core.c` then `arm-none-eabi-size -A`: code (`.text`) is 912 B with `-DTMD_FEAT_LOG=0`; 1,552 B plus a 4,096 B static window in `.bss` with `-DTMD_FEAT_LOG=0 -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1`; 2,340 B plus 2,623 B of log strings in `.rodata` with the current defaults (logging on). Logging should default to off. |
+| 3.5 | **Diagrams** | See the diagram section below. |
+
+## M4 — Zephyr reference on a constrained link
+
+| # | Task | Where | Notes |
+|---|------|-------|-------|
+| 4.1 | **Zephyr module and port** | New module | `module.yml`, Kconfig for every `TMD_FEAT_*`, flash access through `flash_area`, slots as devicetree fixed partitions (internal or external flash), slot marker in settings/NVS. Twister tests on `native_sim`. This is also the first-party hardware validation. |
+| 4.2 | **Apply from staged storage** | Core | The patch is read through a read-at-offset callback, so it can sit in a flash staging partition that is not memory-mapped. Add `begin` / `feed` / `finish` for transports that deliver in order. RAM use stays within the scratch buffer. |
+| 4.3 | **Carriers, not a new transport** | Sample | Stage the patch over MCUmgr/SMP on BLE and over the LoRaWAN fragmented data block transport, then apply. Neither works unchanged: Zephyr's fragment service writes only to `slot1_partition` and requests an MCUboot upgrade when a transfer completes, and MCUmgr's image upload rejects data without an MCUboot image header. Use a replacement flash backend for the fragment service, and MCUmgr's file-system group or a custom group. LoRaWAN on a development kit needs an add-on LoRa radio that Zephyr supports (SX126x or SX127x). |
+| 4.4 | **Update lifecycle** | Core + ports | Model version TLV and anti-rollback; trial, confirm and revert calls so the application can test the new model before committing; status query. |
+| 4.5 | **Several models on one device** | Core + ports | Model ID in the patch header and a registry of model slots, so one firmware image can hold and update more than one model. |
+| 4.6 | **Base-anchored mode** | Core + PatchGen | Keep an immutable base model in one slot and build the site-specific model in the other; every patch diffs against the base. The server then needs the base version only, not each device's current state, and revert means "back to base". With two slots the device runs the base model while the next variant is built, so the active slot is still never written (1.6); a third slot removes that window. |
+| 4.7 | **Reference signature verifier** | Zephyr port | A verifier on the PSA Crypto API, with PatchGen signing. ECDSA P-256 by default; Ed25519 as a build option where the PSA provider implements it (Nordic's nrf_security does, upstream Mbed TLS does not). COSE_Sign1 and SUIT wrapping after that. |
+| 4.8 | **Capability envelope in the core** | Core + config | Carried forward: op-set subset check instead of hash equality, arena and model-size limits, declared by the firmware. This is what lets one firmware image accept a range of models. |
+| 4.9 | **Energy and airtime per update** | Bench | Measured on hardware: full model against patch, over BLE and over LoRaWAN, including the number of downlinks. Report joules and seconds, not only bytes. |
+
+## M5 — Patch-aware training
+
+This is what makes TinyMLDelta more than a binary diff tool: making real retrains
+produce small patches.
+
+| # | Task | Notes |
+|---|------|-------|
+| 5.1 | **`patchgen --explain`** | Report changed bytes per tensor and how much is quantization-parameter churn, so a user can see why a patch is large. |
+| 5.2 | **Update recipes** | Reuse the base model's quantization parameters; head-only updates; sparse or top-k weight updates; deterministic conversion that keeps buffer sizes and offsets stable. |
+| 5.2a | **Per-site variant recipe** | Shared backbone, per-site head, quantization parameters frozen to the base. Report patch size per site and how many fragments it costs on each link. |
+| 5.3 | **Accuracy against patch size** | For each recipe, measure accuracy lost against bytes saved on the benchmark models, compared with prior work on partial updating. |
+| 5.4 | **On-device cost** | Apply time and energy on real hardware for each backend. |
+
+## M6 — Packaging and release
+
+| # | Task |
+|---|------|
+| 6.1 | `pyproject.toml` and a `tinymldelta` command so PatchGen installs with pip. |
+| 6.2 | ESP-IDF component manifest and Arduino `library.properties` (the Zephyr module is 4.1). |
+| 6.3 | Tagged release with a changelog and a stated wire-format compatibility policy. |
+| 6.4 | Repository hygiene: remove the stray `examples/posix/--size` file, regenerate or drop the committed demo models so they match the README, add issue and PR templates. |
+
+## Deferred
+
+- **In-place apply** (single slot, changed sectors only, rollback journal). This
+  is the real flash-wear fix, at the cost of a harder atomicity story.
+- **`SCHEMA_VERSION` TLV and the optional I/O schema helper module.**
+- **Model formats beyond TFLite** in the metadata tooling.
+- **Architecture-change benchmarks** (add a class, widen, prune, add a layer) on
+  trained models, comparing COPY/ADD with positional byte diffs.
+- **SHA-256 digests and AES-CMAC** as alternatives to CRC32 digests and to
+  signatures; the header's 32-byte digest fields already allow SHA-256.
+- **Payload encryption (COSE_Encrypt)**, listed as planned in `docs/security.md`.
+- **Arduino UNO R4 WiFi and Tachyon ports**, listed in the README's earlier
+  roadmap.
+
+## What stays out of the core
+
+Unchanged from the previous roadmap:
+
+- The device never parses the model. Model-format knowledge (FlatBuffer and
+  other parsers) lives in PatchGen only.
+- I/O schema format, semantics and parsing belong to the application or an
+  optional helper module beside the core.
+- Operator kernels, arena size and I/O-flexible application code are the
+  integrator's provisioning; the core only checks a patch against what the
+  firmware declares.
 
 ---
 
-## Wire-format / API impact summary
+## Diagrams
 
-- **New chunk/opcode type:** `COPY` (alongside `ADD`/RAW/RLE). Bump format version or
-  gate by a header flag for back-compat.
-- **New TLVs:** `MAX_MODEL_BYTES` (#7), `SCHEMA_VERSION` (#11). Both opaque to core.
-- **Guardrail semantics:** opset hash → subset check; IO hash → compatible check (#8).
-- **Core API:** apply result/callback exposes the carried schema blob to the app (#11).
-- **Back-compat:** existing weight-only patches remain a degenerate case of COPY/ADD;
-  keep the old applier path or emit v1 patches when no COPY ops are needed.
+The six `.drawio` files in `docs/diagrams/` are not rendered anywhere a reader
+sees them, and four no longer match the code.
 
-## What stays OUT of core (by design)
+| Diagram | Action |
+|---------|--------|
+| `patch-apply-flow` | **Redraw after M1.** It shows a target-digest check, journal resume and an op-set subset check that the core does not perform today. |
+| `wire-format` | **Redraw after M1** for format v2 (whole-patch CRC, COPY/ADD records as the default). It also gives the header as 78 B (it is 80 B) and omits LZ4 chunks and the COPY/ADD flag. |
+| `system-architecture` | **Update after 4.2–4.3** to show the carrier, the patch staging partition and the apply step as separate stages. Replace its unsourced size label ("core ~2 KB · ~1 KB apply RAM") with the 3.4 numbers. |
+| `copy-add-format` | **Update after M1**: it labels positional overwrite "current" and COPY/ADD "proposed". |
+| `capability-envelope`, `io-schema-lifecycle` | Keep; check labels after M4. |
+| **New: update lifecycle** | State machine for 4.4: staged → built → trial → confirmed or reverted. |
+| **New: flash layout and storage budget** | Slot A, slot B, patch staging, slot marker; what each update erases and writes. |
+| **New: patch size by update type** | A data chart generated from the 3.1 results, not drawn by hand. |
 
-- Schema **format/semantics/parsing** → application (or optional helper module).
-- FlatBuffer parsing for *bytes* → PatchGen only (device never parses the model).
-- Op kernels, arena, I/O-flexible app code → integrator provisioning, not core.
+Format: save each diagram as `.drawio.svg`. It stays editable in draw.io and
+renders directly on GitHub, so the source and the displayed image cannot drift.
+Embed them in the README and the matching docs.
 
-## Suggested order
+## Order
 
-1, 2, 3 → 4, 5, 6 → 14, 15 (prove it) → 7, 8, 9 → 11, 12 → 17–20 (paper) → 10, 13.
+M0: 0.1 now, 0.2 once 2.6 exists. M1 and M2 together, tests first. M3 as soon as M1 lands, since the
+README is wrong today. Then the Zephyr port and staged apply (4.1–4.3), with the
+per-site recipe (5.2a) and energy measurements (4.9) alongside, because those
+three together answer whether a patch is worth it on a low-rate link. The rest of
+M4 and M5 follow. M6 can start once M1 lands; its compatibility policy (6.3)
+then governs later header changes such as the model ID in 4.5.
+
+## Open decisions
+
+1. **Legacy positional chunks:** remove from the core, or keep behind a flag for
+   ports that cache pages in RAM? Recommended: keep behind a flag for one
+   release, then remove.
+
+Decided:
+
+- **Reference platform for the Zephyr work:** an nRF52840 development kit,
+  because Zephyr's BLE stack and flash drivers are mature there and the board
+  is widely available, with an add-on LoRa radio for LoRaWAN. The STM32L4 and
+  ESP32 ports cover bare metal and ESP-IDF.
+- **Signature scheme:** written against the PSA Crypto API so the algorithm is a
+  build option. ECDSA P-256 is the default, since both upstream Mbed TLS and
+  Nordic's nrf_security implement it; Ed25519 is a build option where the
+  provider supports it. Where the bootloader already verifies one of the two
+  (MCUboot's default depends on the SoC family), use the same one so only one
+  algorithm is linked.
