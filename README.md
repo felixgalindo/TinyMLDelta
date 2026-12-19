@@ -56,11 +56,11 @@ CI uses; other compilers give somewhat different sizes. CI checks this table
 
 | Build | Code | Read-only data | Static RAM | Build flags |
 |-------|-----:|---------------:|-----------:|-------------|
-| defaults: COPY/ADD, RAW and RLE, CRC32, logging off | 1,532 B | 0 B | 0 B | none |
-| defaults + LZ4 | 1,792 B | 0 B | 4,096 B | `-DTMD_FEAT_LZ4TINY=1` |
-| COPY/ADD and positional chunks | 2,064 B | 0 B | 0 B | `-DTMD_FEAT_LEGACY_CHUNKS=1` |
-| positional chunks only | 1,112 B | 0 B | 0 B | `-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1` |
-| logging on | 2,540 B | 1,963 B | 0 B | `-DTMD_FEAT_LOG=1` |
+| defaults: COPY/ADD, RAW and RLE, CRC32, logging off | 1,904 B | 9 B | 0 B | none |
+| defaults + LZ4 | 2,296 B | 9 B | 4,096 B | `-DTMD_FEAT_LZ4TINY=1` |
+| COPY/ADD and positional chunks | 2,476 B | 9 B | 0 B | `-DTMD_FEAT_LEGACY_CHUNKS=1` |
+| positional chunks only | 1,392 B | 9 B | 0 B | `-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1` |
+| logging on | 2,920 B | 1,990 B | 0 B | `-DTMD_FEAT_LOG=1` |
 
 The static RAM with LZ4 is the decoder's window. During an apply the core
 also uses stack, including a `TMD_SCRATCH_SZ` buffer (1,024 B by default) and
