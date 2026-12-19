@@ -4,11 +4,17 @@
  * slot1_partition. storage_partition keeps the settings, which hold the
  * active slot.
  *
+ * The simulator writes single bytes by default. Here it takes 8-byte blocks,
+ * as STM32L4 flash does, and refuses a write that is not aligned to one, so
+ * the tests cover the padding of the last write and the port's checks.
+ *
  * License: Apache-2.0
  */
 /delete-node/ &slot1_partition;
 
 &flash0 {
+	write-block-size = <8>;
+
 	partitions {
 		tmd_slot_a: partition@75000 {
 			label = "tmd-slot-a";

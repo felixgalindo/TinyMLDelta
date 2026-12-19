@@ -229,7 +229,7 @@ never sits in RAM. `zephyr/samples/apply_staged/` is a complete application.
 
 **What has run.** CI's `zephyr` job uses Zephyr v4.1.0. On `native_sim`, with
 the flash simulator set to NOR semantics (an erase before each write, no
-second write to a byte), it runs:
+second write to a byte) and to 8-byte write blocks, it runs:
 - the suite in `zephyr/tests/apply/`: apply from staging and back, with the
   marker read back through a fresh `tmd_zephyr_init()` as at the next boot; a
   wrong base and a corrupt patch refused before any write; a wrong target

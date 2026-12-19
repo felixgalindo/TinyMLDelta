@@ -9,6 +9,7 @@ The module's tests run in CI's Zephyr job; these checks need no Zephyr tree:
 - module.yml names files that exist;
 - each board's partitions: two slots of equal size, page-aligned, not
   overlapping each other, the staging partition or the settings storage;
+- native_sim's flash writes in blocks of more than one byte;
 - each app's overlay includes a partition layout that exists.
 """
 
@@ -152,6 +153,18 @@ def test_partition_layout(dtsi):
         assert off % PAGE == 0 and size % PAGE == 0, (hex(off), hex(size))
     for (off, size), (next_off, _) in zip(regions, regions[1:]):
         assert off + size <= next_off, "regions overlap"
+
+
+def test_native_sim_writes_in_blocks():
+    """native_sim's simulated flash writes single bytes unless the layout says
+    otherwise; a larger block makes the tests cover the padding of the last
+    write and the port's alignment checks, as on real flash."""
+    m = re.search(
+        r"&flash0 \{[^}]*?write-block-size = <(\d+)>;", read("dts", "tmd_native_sim.dtsi")
+    )
+    assert m, "tmd_native_sim.dtsi sets no write-block-size on flash0"
+    block = int(m.group(1))
+    assert block > 1 and PAGE % block == 0, block
 
 
 def test_each_app_overlay_includes_a_layout():

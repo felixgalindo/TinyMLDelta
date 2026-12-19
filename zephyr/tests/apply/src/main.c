@@ -1,7 +1,7 @@
 /*
  * The TinyMLDelta Zephyr port: patches applied from the tmd_staging partition
  * and from memory, on flash with NOR semantics (native_sim's flash simulator
- * with explicit erase and no double writes).
+ * with explicit erase, no double writes and 8-byte write blocks).
  *
  * Each test starts from the same device: the fixture's base model in
  * tmd_slot_a, tmd_slot_b and tmd_staging erased, slot 0 active.
