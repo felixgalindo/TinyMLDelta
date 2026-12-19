@@ -66,8 +66,8 @@
  *
  * RLE: Simple run-length encoding for repetitive deltas.
  * LZ4Tiny: LZ4 block decoding (PatchGen --lz4).
- * Both decode positional chunks only, so they need TMD_FEAT_LEGACY_CHUNKS;
- * COPY/ADD ADD payloads are RAW.
+ * Both decode positional chunks and ADD records; old COPY/ADD
+ * ADD payloads are RAW.
  */
 #ifndef TMD_FEAT_RLE
 #define TMD_FEAT_RLE 1
@@ -76,10 +76,11 @@
 #define TMD_FEAT_LZ4TINY 0
 #endif
 
-/* COPY/ADD opcode-stream apply (PatchGen --copy-add; structure-aware, handles
- * serialization offset shifts and model growth). The core erases the inactive
+/* COPY/ADD apply: COPY/ADD-format patches (PatchGen --format copyadd) and old
+ * COPY/ADD patches (PatchGen --copy-add). Structure-aware: handles
+ * serialization offset shifts and model growth. The core erases the inactive
  * slot and writes it once, in whole blocks, in order, so it works on NOR
- * flash. */
+ * flash. Without it, a COPY/ADD patch is rejected with TMD_STATUS_ERR_UNSUPPORTED. */
 #ifndef TMD_FEAT_COPYADD
 #define TMD_FEAT_COPYADD 0
 #endif
@@ -131,9 +132,11 @@
 #ifndef TMD_SCRATCH_SZ
 #define TMD_SCRATCH_SZ 1024
 #endif
-/* LZ4 (TMD_FEAT_LZ4TINY) decode window: max decoded bytes per LZ4 chunk. Each
- * LZ4 chunk is an independent block whose decoded size fits this buffer, so
- * back-references stay in RAM (no flash reads). PatchGen must split to <= this. */
+/* LZ4 (TMD_FEAT_LZ4TINY) decode window: max decoded bytes per LZ4 positional
+ * chunk or ADD record, and the size of a static buffer. Each LZ4 payload is
+ * an independent block whose decoded size fits this buffer, so back-references
+ * stay in RAM (no flash reads). PatchGen splits to it with --lz4-window, and
+ * the core rejects a block that decodes to more. */
 #ifndef TMD_LZ4_WINDOW
 #define TMD_LZ4_WINDOW 4096
 #endif

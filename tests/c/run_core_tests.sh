@@ -3,7 +3,8 @@
 # cases (TF-free). Each case is generated, turned into a patch by PatchGen and
 # applied through core_apply_harness.cpp on a test port; the result must equal
 # the target byte-for-byte. The RAM port runs each case's own patch type, the
-# NOR-flash port runs a COPY/ADD patch of the same case. Negative cases must be
+# NOR-flash port runs old COPY/ADD and COPY/ADD patches of the same case.
+# Negative cases must be
 # rejected with the expected status, leaving the active slot as it was (the
 # harness checks that).
 #
@@ -132,7 +133,8 @@ WRITE_BLOCKS="1 4 8"
 # the first. Larger than most cases so stale bytes remain past their end.
 "$PY" -c 'import random, sys; r = random.Random(31); open(sys.argv[1], "wb").write(bytes(r.randrange(256) for _ in range(20000)))' "$WORK/old.bin"
 
-echo "[cases] own patch type on the RAM port, also with CRC32 compiled out; COPY/ADD on the NOR port"
+echo "[cases] own patch type on the RAM port, also with CRC32 compiled out; COPY/ADD on the NOR port;"
+echo "        the COPY/ADD format on both"
 for kind in $KINDS; do
   gen "$kind" "$B" "$T"
   case "$kind" in
@@ -152,6 +154,18 @@ for kind in $KINDS; do
   done
   check "$kind copy/add over an older model (nor, write block 8)" nor "$T" --write-block 8 \
     --old "$WORK/old.bin" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
+  # The COPY/ADD format: ADD payloads in RAW or RLE, and with --lz4 also LZ4
+  # (PatchGen falls back to RAW and RLE without the lz4 package).
+  patchgen "$B" "$T" "$WORK/ca.tmd" --format copyadd
+  patchgen "$B" "$T" "$WORK/calz4.tmd" --format copyadd --lz4 --lz4-window 4096
+  check "$kind COPY/ADD (ram)" ram "$T" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
+  check "$kind COPY/ADD (ram, crc32 compiled out)" nocheck "$T" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
+  for wb in $WRITE_BLOCKS; do
+    check "$kind COPY/ADD (nor, write block $wb)" nor "$T" --write-block "$wb" \
+      "$B" "$WORK/ca.tmd" "$O" "$SLOT"
+  done
+  check "$kind COPY/ADD with lz4 over an older model (nor, write block 8)" nor "$T" --write-block 8 \
+    --old "$WORK/old.bin" "$B" "$WORK/calz4.tmd" "$O" "$SLOT"
 done
 
 # baseA -> targetA -> target2 for the update sequence; baseB has baseA's length
@@ -194,12 +208,43 @@ check "copy/add with metadata within limits (nor, write block 8)" nor "$WORK/tar
 check "guardrail, copy/add (nor)" nor "" --expect GUARDRAIL --no-writes \
   "$WORK/baseA.bin" "$WORK/meta_big.tmd" "$O" "$SLOT"
 
-# The COPY/ADD format is written by PatchGen but not applied by this core
-# yet: a patch must be refused for its unknown flag bit, before anything is
-# written.
-patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/ca.tmd" --format copyadd
-check "COPY/ADD format not applied yet (nor)" nor "" --expect HDR --no-writes \
-  "$WORK/baseA.bin" "$WORK/ca.tmd" "$O" "$SLOT"
+echo "[copyadd] the COPY/ADD format: update sequence, guardrails and malformed patches (nor)"
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/patchA_ca.tmd" --format copyadd
+patchgen "$WORK/targetA.bin" "$WORK/target2.bin" "$WORK/patch2_ca.tmd" --format copyadd
+for wb in 1 8; do
+  check "baseA -> targetA -> target2, COPY/ADD (nor, write block $wb)" nor "$WORK/target2.bin" \
+    --write-block "$wb" --then "$WORK/patch2_ca.tmd" "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+done
+check "wrong base, COPY/ADD (nor)" nor "" --expect INTEGRITY --no-writes \
+  "$WORK/baseB.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/meta_big_ca.tmd" --format copyadd --req-arena 1000000
+check "guardrail, COPY/ADD (nor)" nor "" --expect GUARDRAIL --no-writes \
+  "$WORK/baseA.bin" "$WORK/meta_big_ca.tmd" "$O" "$SLOT"
+# Crafted patches (craft_patch.py ca-*). Header, length and whole-patch CRC
+# problems are found before the slot is erased; record problems are found
+# during the build, which leaves the active slot as it was.
+for c in ca-encodings ca-lz4-window; do
+  "$PY" "$HERE/craft_patch.py" "$c" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+  check "$c (nor)" nor "$WORK/baseA.bin" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+done
+for c in ca-patch-crc:INTEGRITY ca-short:HDR ca-reserved-flag:UNSUPPORTED ca-algo:UNSUPPORTED \
+  ca-meta-len:HDR ca-target-too-big:PARAM ca-base-too-big:PARAM; do
+  "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+  check "${c%%:*} (nor)" nor "" --expect "${c#*:}" --no-writes \
+    "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+done
+# base_len bounds every COPY, so it must fit the slot in every build, not only
+# where the base digest is checked.
+"$PY" "$HERE/craft_patch.py" ca-base-too-big "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+check "ca-base-too-big (ram, crc32 compiled out)" nocheck "" --expect PARAM \
+  "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+for c in ca-varint-overlong:HDR ca-varint-overflow:HDR ca-varint-truncated:HDR \
+  ca-missing-record:HDR ca-trailing:HDR ca-unknown-op:HDR ca-unknown-enc:UNSUPPORTED \
+  ca-rle-odd:HDR ca-add-past-end:HDR ca-copy-past-base:PARAM ca-copy-wrap:PARAM \
+  ca-past-target:PARAM ca-cursor-short:HDR ca-lz4-over-window:HDR ca-target-digest:INTEGRITY; do
+  "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+  check "${c%%:*} (nor)" nor "" --expect "${c#*:}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+done
 
 # Records whose offset + length wraps past 2^32 (craft_patch.py). Without
 # overflow-safe checks the RAW, RLE and LZ4 chunks land in the active slot.
@@ -251,6 +296,8 @@ check "positional patch, legacy chunks compiled in, lenient (nor)" norlegacy "" 
 for op in 1 3; do
   check "flash failure at operation $op, copy/add (nor)" nor "" --expect FLASH --fail-op "$op" \
     "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+  check "flash failure at operation $op, COPY/ADD (nor)" nor "" --expect FLASH --fail-op "$op" \
+    "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
 done
 
 echo "[restart] a build that failed part-way, then the same patch again, as after a reset"
@@ -259,6 +306,9 @@ echo "[restart] a build that failed part-way, then the same patch again, as afte
 # erase; later operations leave a partly built slot).
 for op in 1 3 6; do
   check "restart after failure at operation $op, copy/add (nor, write block 8)" nor "$WORK/targetA.bin" \
+    --expect FLASH --retry --fail-op "$op" --write-block 8 \
+    "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+  check "restart after failure at operation $op, COPY/ADD (nor, write block 8)" nor "$WORK/targetA.bin" \
     --expect FLASH --retry --fail-op "$op" --write-block 8 \
     "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
 done

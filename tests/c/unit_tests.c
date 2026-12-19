@@ -142,6 +142,81 @@ static void test_writer(void) {
         "writer reports a write failure");
 }
 
+/* Record varints: unsigned LEB128, at most 5 bytes, shortest form, 32 bits. */
+static bool varint_is(const uint8_t* b, size_t n, uint32_t want, size_t want_off) {
+  size_t off = 0;
+  uint32_t v = 0;
+  return tmd_rd_varint(b, n, &off, &v) && v == want && off == want_off;
+}
+static bool varint_bad(const uint8_t* b, size_t n) {
+  size_t off = 0;
+  uint32_t v = 0;
+  return !tmd_rd_varint(b, n, &off, &v);
+}
+static void test_varint(void) {
+  static const uint8_t v0[] = {0x00}, v127[] = {0x7F}, v128[] = {0x80, 0x01},
+                       v16383[] = {0xFF, 0x7F}, v16384[] = {0x80, 0x80, 0x01},
+                       vmax[] = {0xFF, 0xFF, 0xFF, 0xFF, 0x0F}, vnext[] = {0x05, 0x99};
+  CHECK(varint_is(v0, 1, 0, 1), "varint 0");
+  CHECK(varint_is(v127, 1, 127, 1), "varint 127, one byte");
+  CHECK(varint_is(v128, 2, 128, 2), "varint 128, two bytes");
+  CHECK(varint_is(v16383, 2, 16383, 2), "varint 16383, two bytes");
+  CHECK(varint_is(v16384, 3, 16384, 3), "varint 16384, three bytes");
+  CHECK(varint_is(vmax, 5, 0xFFFFFFFFu, 5), "varint 2^32 - 1, five bytes");
+  CHECK(varint_is(vnext, 2, 5, 1), "varint stops at its last byte");
+
+  static const uint8_t overlong[] = {0x80, 0x00},
+                       overlong5[] = {0x81, 0x80, 0x80, 0x80, 0x00},
+                       over32[] = {0xFF, 0xFF, 0xFF, 0xFF, 0x1F},
+                       six[] = {0x80, 0x80, 0x80, 0x80, 0x80, 0x01}, cut[] = {0x80, 0x80};
+  CHECK(varint_bad(overlong, 2), "varint rejects a redundant 0x00 final byte");
+  CHECK(varint_bad(overlong5, 5), "varint rejects a five-byte encoding of 1");
+  CHECK(varint_bad(over32, 5), "varint rejects a value over 32 bits");
+  CHECK(varint_bad(six, 6), "varint rejects more than five bytes");
+  CHECK(varint_bad(cut, 2), "varint rejects input that ends inside it");
+  CHECK(varint_bad(v0, 0), "varint rejects empty input");
+
+  /* `end` bounds the read, whatever follows in memory. */
+  size_t off = 1;
+  uint32_t v = 0;
+  CHECK(!tmd_rd_varint(v16384, 2, &off, &v), "varint does not read past end");
+}
+
+static void test_crc32_memory(void) {
+  const uint8_t* s = (const uint8_t*)"123456789";
+  CHECK((tmd_crc32_update(0xFFFFFFFFu, s, 9) ^ 0xFFFFFFFFu) == 0xCBF43926u,
+        "crc32 of memory, check value");
+  uint32_t c = tmd_crc32_update(0xFFFFFFFFu, s, 4);
+  CHECK((tmd_crc32_update(c, s + 4, 5) ^ 0xFFFFFFFFu) == 0xCBF43926u,
+        "crc32 of memory in two parts");
+  CHECK(tmd_crc32_update(0x12345678u, s, 0) == 0x12345678u, "crc32 of nothing");
+}
+
+static void test_writer_fill(void) {
+  tmd_ports_t P;
+  memset(&P, 0, sizeof(P));
+  P.flash_write = rec_write;
+  memset(g_flash, 0x00, sizeof(g_flash));
+  g_wr_calls = g_wr_unaligned = g_wr_next = 0;
+  g_wr_backwards = false;
+
+  tmd_writer_t w;
+  w.P = &P;
+  w.addr = 0;
+  w.fill = 0;
+  w.block = 8; /* rec_write checks 8-byte alignment */
+  static const uint8_t ab[] = {'A', 'B'};
+  /* A fill longer than the buffer is split across flushes. */
+  bool ok = tmd_writer_put(&w, ab, 2) && tmd_writer_fill(&w, 0x5A, 3000) &&
+            tmd_writer_put(&w, ab, 1) && tmd_writer_finish(&w);
+  bool body = g_flash[0] == 'A' && g_flash[1] == 'B' && g_flash[3002] == 'A' &&
+              g_flash[3003] == 0xFF;
+  for (uint32_t i = 2; i < 3002; ++i) body = body && g_flash[i] == 0x5A;
+  CHECK(ok && body, "writer fill output");
+  CHECK(g_wr_unaligned == 0 && !g_wr_backwards,
+        "writer fill writes whole blocks in order");
+}
+
 static void test_rle_decoded_len(void) {
   uint8_t a[] = {3, 'A', 2, 'B'};                 /* AAABB -> 5 */
   CHECK(tmd_rle_decoded_len(a, 4) == 5, "rle_decoded_len basic");
@@ -236,6 +311,9 @@ int main(void) {
   test_range_ok();
   test_flash_crc32();
   test_writer();
+  test_varint();
+  test_crc32_memory();
+  test_writer_fill();
   test_rle_decoded_len();
   test_rle_decode_write();
   test_lz4_literals();
