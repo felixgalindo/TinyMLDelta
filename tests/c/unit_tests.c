@@ -284,7 +284,7 @@ static void put_u16(uint8_t* buf, uint16_t* n, uint8_t tag, uint16_t v) {
 static void test_parse_meta(void) {
   static const uint8_t len_of[5] = {0, 4, 2, 4, 4}; /* value length of tags 1-4 */
   const uint8_t val[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-  uint8_t buf[64];
+  uint8_t buf[64] = {0};
   uint16_t n;
   tmd_meta_state_t m;
 
@@ -383,7 +383,7 @@ static tmd_status_t guard_one(uint8_t tag, uint32_t v) {
 static void test_guardrails(void) {
   const uint32_t arena = (uint32_t)TMD_FIRMWARE_ARENA_BYTES;
   const uint32_t abi = (uint32_t)TMD_FIRMWARE_TFLM_ABI;
-  uint8_t none[1];
+  const uint8_t none[1] = {0};
   tmd_meta_state_t m;
   CHECK(tmd_parse_meta(none, 0, &m) == TMD_STATUS_OK &&
             tmd_check_guardrails(&m) == TMD_STATUS_OK,
