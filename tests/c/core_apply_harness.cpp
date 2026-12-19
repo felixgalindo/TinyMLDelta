@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "tinymldelta.h"
-#include "tmd_port_memory.h"  /* provides tmd_ports()/tmd_layout() + mem helpers */
+#include "tmd_port_ram.h"  /* provides tmd_ports()/tmd_layout() + mem helpers */
 
 static std::vector<unsigned char> read_file(const char *path) {
   FILE *f = fopen(path, "rb");

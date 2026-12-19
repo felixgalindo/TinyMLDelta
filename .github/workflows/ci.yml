@@ -43,16 +43,16 @@ jobs:
         env:
           SAN_C: "-std=c99 -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
           SAN_CXX: "-std=c++11 -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
         run: |
           set -e
-          ${{ matrix.cc }} $SAN_C -I runtime/include -o /tmp/tmd_unit tests/c/unit_tests.c
-          /tmp/tmd_unit
+          CFLAGS="$SAN_C" tests/c/run_unit_tests.sh
           for ex in capability_envelope io_schema; do
-            make -C examples/$ex CC=${{ matrix.cc }} CFLAGS="$SAN_C" test
+            make -C examples/$ex CFLAGS="$SAN_C" test
             make -C examples/$ex clean
           done
-          CC=${{ matrix.cc }} CXX=${{ matrix.cxx }} \
-            CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_core_tests.sh
+          CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_core_tests.sh
 
   c-valgrind:
     name: C tests under valgrind
@@ -63,11 +63,12 @@ jobs:
         with: { python-version: "3.11" }
       - run: sudo apt-get update && sudo apt-get install -y valgrind
       - run: python -m pip install lz4
-      - name: Examples + core under valgrind
+      - name: Unit tests, examples and core under valgrind
         env:
           RUNNER: "valgrind --error-exitcode=1 --leak-check=full --errors-for-leak-kinds=definite -q"
         run: |
           set -e
+          tests/c/run_unit_tests.sh
           for ex in capability_envelope io_schema; do
             make -C examples/$ex test     # RUNNER wraps the binary
             make -C examples/$ex clean
