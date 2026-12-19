@@ -80,6 +80,15 @@ and releases will be tagged with a stated wire-format compatibility policy
   against PatchGen on the committed demo models, and its footprint table
   against `measure_size.sh` with the compiler the README names. CI's size job
   fails when that compiler version changes, so the table gets measured again.
+- Diagrams as `.drawio.svg` files, which GitHub shows and draw.io edits,
+  embedded in the README (replacing its ASCII architecture sketch) and the
+  docs: the apply flow and the wire format redrawn for COPY/ADD, a flash layout
+  and storage budget and an update lifecycle added, the system-architecture and
+  COPY/ADD diagrams updated, and the capability-envelope and I/O-schema
+  diagrams converted unchanged. `tests/python/test_diagrams.py` checks that
+  each embeds an uncompressed source, uses plain-text labels, has a white
+  background and is shown in a document, and checks the wire-format diagram's
+  numbers against the code.
 - The POSIX demo's models (`examples/modelgen/base.tflite` and
   `target.tflite`) are committed, so the demo and the README's numbers do not
   depend on the TensorFlow version. `make_models.py` takes `--seed` (default

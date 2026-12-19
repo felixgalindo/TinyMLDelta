@@ -118,7 +118,7 @@ rejected on it. M1 is done when COPY/ADD patches pass the simulator and the
 | 3.2 | **Replace the README headline** | Show best case (head-only), typical (fine-tune) and worst case (full re-quantization), and say when a delta does not pay off. |
 | 3.3 | **Correct the README claims** | Flash wear in A/B mode; where the UNO Q demo applies the patch; the "On the roadmap" list, which this document replaces. Add the storage budget (two slots plus patch staging), which the README does not state. Done: the README says what a patch does not save (flash wear, storage, large changes), where the UNO Q demo applies the patch and what storage an update needs, and links here for planned work. Its patch-size table uses committed models, and `tests/python/test_readme_numbers.py` checks it and the footprint table against the scripts. |
 | 3.4 | **Publish measured footprint** | Code size per config and peak stack, from a committed script. First measurement, from `tests/size/measure_size.sh`: code (`.text`) is 912 B with `-DTMD_FEAT_LOG=0`; 1,552 B plus a 4,096 B static window in `.bss` with `-DTMD_FEAT_LOG=0 -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1`; 2,340 B plus 2,623 B of log strings in `.rodata` with logging on, then the default. Logging now defaults to off: after 1.6 the defaults measure 988 B. With the COPY/ADD format as the default (1.3), 1,396 B, or 1,668 B plus the window with LZ4; with the 1.7 metadata checks, 1,480 B and 1,752 B. Code size is published in the README's footprint table, measured with CI's compiler and checked by CI. Peak stack is still to do. |
-| 3.5 | **Diagrams** | See the diagram section below. |
+| 3.5 | **Diagrams** | See the diagram section below. Done for M1: every diagram is a `.drawio.svg` shown in the README or a document, checked by `tests/python/test_diagrams.py`; the items still open are marked there. |
 
 ## M4 — Zephyr reference on a constrained link
 
@@ -186,18 +186,19 @@ Unchanged from the previous roadmap:
 
 ## Diagrams
 
-The six `.drawio` files in `docs/diagrams/` are not rendered anywhere a reader
-sees them, and four no longer match the code.
+The six `.drawio` files in `docs/diagrams/` were not rendered anywhere a reader
+saw them, and four no longer matched the code. Now each diagram is a
+`.drawio.svg` shown where it is used; the status of each is in the table.
 
 | Diagram | Action |
 |---------|--------|
-| `patch-apply-flow` | **Redraw after M1.** It shows a target-digest check, journal resume and an op-set subset check that the core does not perform today. |
-| `wire-format` | **Redraw after M1** for the COPY/ADD format (whole-patch CRC, COPY/ADD records as the default). It also gives the header as 78 B (it is 80 B) and omits LZ4 chunks and the COPY/ADD flag. |
-| `system-architecture` | **Update after 4.2–4.3** to show the carrier, the patch staging partition and the apply step as separate stages. Replace its unsourced size label ("core ~2 KB · ~1 KB apply RAM") with the 3.4 numbers. |
-| `copy-add-format` | **Update after M1**: it labels positional overwrite "current" and COPY/ADD "proposed". |
-| `capability-envelope`, `io-schema-lifecycle` | Keep; check labels after M4. |
-| **New: update lifecycle** | State machine for 4.4: staged → built → trial → confirmed or reverted. |
-| **New: flash layout and storage budget** | Slot A, slot B, patch staging, slot marker; what each update erases and writes. |
+| `patch-apply-flow` | **Redraw after M1.** It shows a target-digest check, journal resume and an op-set subset check that the core does not perform today. Done: redrawn for the COPY/ADD format, with the status each check returns. |
+| `wire-format` | **Redraw after M1** for the COPY/ADD format (whole-patch CRC, COPY/ADD records as the default). It also gives the header as 78 B (it is 80 B) and omits LZ4 chunks and the COPY/ADD flag. Done: redrawn for the COPY/ADD format; the test checks its header size, trailer size, opcodes, encodings and header fields against the code. |
+| `system-architecture` | **Update after 4.2–4.3** to show the carrier, the patch staging partition and the apply step as separate stages. Replace its unsourced size label ("core ~2 KB · ~1 KB apply RAM") with the 3.4 numbers. The size label now points to the README's footprint table; the carrier and staging stages wait for 4.2–4.3. |
+| `copy-add-format` | **Update after M1**: it labels positional overwrite "current" and COPY/ADD "proposed". Done: positional chunks against COPY/ADD records, the default. |
+| `capability-envelope`, `io-schema-lifecycle` | Keep; check labels after M4. Converted to `.drawio.svg` with the same labels. |
+| **New: update lifecycle** | State machine for 4.4: staged → built → trial → confirmed or reverted. First version: today's lifecycle, with trial, confirm and revert drawn as planned; redraw when 4.4 lands. |
+| **New: flash layout and storage budget** | Slot A, slot B, patch staging, slot marker; what each update erases and writes. Done, with the patch in RAM; add the staging partition when 4.2 lands. |
 | **New: patch size by update type** | A data chart generated from the 3.1 results, not drawn by hand. |
 
 Format: save each diagram as `.drawio.svg`. It stays editable in draw.io and

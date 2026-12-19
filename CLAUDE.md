@@ -19,7 +19,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the quality bar and
 | `tests/lint/`, `tests/size/`, `tests/fuzz/`, `tests/conformance/` | Lint and static-analysis script; Cortex-M4 code-size script and budget; libFuzzer target and seed corpus; port-conformance program. |
 | `examples/` | POSIX demo, ESP32 port, UNO Q demo, envelope and I/O-schema reference code. |
 | `bench/` | Patch-size benchmarks. |
-| `docs/` | Design notes, porting guide, roadmap, draw.io diagrams. |
+| `docs/` | Design notes, porting guide, roadmap; diagrams in `docs/diagrams/` as `.drawio.svg` (conventions in its README, checked by `tests/python/test_diagrams.py`). |
 
 ## Commands
 
