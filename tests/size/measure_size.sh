@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Measure the code size of the TinyMLDelta core for Cortex-M4, per feature
-# configuration, and print a Markdown table.
+# Measure the code size and peak stack of the TinyMLDelta core for Cortex-M4,
+# per feature configuration, and print a Markdown table.
 #
 #   tests/size/measure_size.sh
 #   tests/size/measure_size.sh --check     # also fail if over budget
 #   CROSS_CC=/path/to/arm-none-eabi-gcc tests/size/measure_size.sh
 #
 # The budget file (tests/size/budget.txt, or BUDGET_FILE) gives each
-# configuration's largest allowed code (.text) size. With --check the script
-# exits 1 when a configuration is over its budget or has none, or when the file
-# names a configuration the script does not build.
+# configuration's largest allowed code (.text) size and peak stack. With
+# --check the script exits 1 when a configuration is over either budget or
+# lacks one, when its stack has no bound, or when the file names a
+# configuration the script does not build.
 #
 # Every configuration is also built with the strict warning set from
 # tests/c/common.sh and -Werror, so this doubles as a cross-compile check.
@@ -17,6 +18,11 @@
 # libc and the application come on top. Code is .text; read-only data
 # (.rodata*, mostly log format strings) is listed separately, since the
 # "text" column of plain `size` adds the two together.
+#
+# Peak stack is the deepest call path from tmd_apply() or
+# tmd_apply_patch_from_memory(), from gcc's -fcallgraph-info=su
+# (tests/size/stack_usage.py). It does not count the port's functions, the
+# patch source's read() or memcpy/memset; the application's stack comes on top.
 #
 # License: Apache-2.0
 set -euo pipefail
@@ -40,6 +46,7 @@ fi
 
 CROSS_CC="${CROSS_CC:-arm-none-eabi-gcc}"
 CROSS_SIZE="${CROSS_SIZE:-${CROSS_CC%gcc}size}"
+PYTHON="${PYTHON:-python3}"
 TARGET_CFLAGS="-mcpu=cortex-m4 -mthumb -Os -std=c99"
 
 if ! command -v "$CROSS_CC" >/dev/null 2>&1; then
@@ -51,22 +58,28 @@ if ! command -v "$CROSS_SIZE" >/dev/null 2>&1; then
   exit 2
 fi
 
-# With --check, every budget line must be one configuration and one whole
-# number of bytes, and each configuration may appear once.
+# With --check, every budget line must be one configuration, its code budget
+# and its stack budget, in whole bytes, and each configuration may appear
+# once. (A line without the stack budget is a configuration without one,
+# which the check below reports.)
 if [ "$CHECK" = 1 ]; then
   bad=0
-  while read -r bid bval brest; do
+  while read -r bid bcode bstack brest; do
     case "$bid" in "" | "#"*) continue ;; esac
-    if [ -z "$bval" ] || [ -n "$brest" ]; then
-      echo "measure_size: $BUDGET_FILE: '$bid' needs one budget, a whole number of bytes" >&2
+    if [ -z "$bcode" ] || [ -n "$brest" ]; then
+      echo "measure_size: $BUDGET_FILE: '$bid' needs a code budget and a stack budget, in bytes" >&2
       bad=1
-    elif ! [[ "$bval" =~ ^[0-9]+$ ]]; then
-      echo "measure_size: $BUDGET_FILE: '$bval' is not a whole number of bytes" >&2
-      bad=1
+      continue
     fi
+    for v in $bcode $bstack; do
+      if ! [[ "$v" =~ ^[0-9]+$ ]]; then
+        echo "measure_size: $BUDGET_FILE: '$v' is not a whole number of bytes" >&2
+        bad=1
+      fi
+    done
   done <"$BUDGET_FILE"
   for dup in $(awk '$1 !~ /^#/ && NF { n[$1]++ } END { for (k in n) if (n[k] > 1) print k ":" n[k] }' "$BUDGET_FILE"); do
-    echo "measure_size: $BUDGET_FILE: ${dup%%:*} has ${dup#*:} budgets" >&2
+    echo "measure_size: $BUDGET_FILE: ${dup%%:*} is listed ${dup#*:} times" >&2
     bad=1
   done
   [ "$bad" = 0 ] || exit 2
@@ -82,23 +95,24 @@ legacy|COPY/ADD and positional chunks|-DTMD_FEAT_LEGACY_CHUNKS=1
 posonly|positional chunks only|-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1
 log|logging on|-DTMD_FEAT_LOG=1"
 
-# budget_for <id>: the budget for a configuration, or nothing.
+# budget_for <id> <column>: a configuration's budget (column 2 code, 3 stack),
+# or nothing.
 budget_for() {
   [ -f "$BUDGET_FILE" ] || return 0
-  awk -v id="$1" '$1 == id { print $2 }' "$BUDGET_FILE"
+  awk -v id="$1" -v col="$2" '$1 == id { print $col }' "$BUDGET_FILE"
 }
 over=0
 
 echo "Compiler: $("$CROSS_CC" --version | head -1)"
 echo "Flags: $TARGET_CFLAGS"
 echo
-echo "| Id | Configuration | Code (.text) | Budget | Read-only data (.rodata) | .data | .bss | Defines |"
-echo "|----|---------------|-------------:|-------:|-------------------------:|------:|-----:|---------|"
+echo "| Id | Configuration | Code (.text) | Budget | Read-only data (.rodata) | .data | .bss | Peak stack | Stack budget | Defines |"
+echo "|----|---------------|-------------:|-------:|-------------------------:|------:|-----:|-----------:|-------------:|---------|"
 while IFS='|' read -r id name defines; do
   # The flag variables hold several words each.
   # shellcheck disable=SC2086
   "$CROSS_CC" $TARGET_CFLAGS $TMD_WARN_CFLAGS $defines -I "$ROOT/runtime/include" \
-    -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/core.o"
+    -fcallgraph-info=su -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/core.o"
   # Sum each kind of section from `size -A`, which lists them one per line.
   # The tool runs in a plain command substitution, so set -e stops the script
   # if it fails; a size of 0 is an error too, never "within budget".
@@ -113,14 +127,34 @@ while IFS='|' read -r id name defines; do
     echo "measure_size: $CROSS_SIZE reported no .text for $id" >&2
     exit 2
   fi
-  budget="$(budget_for "$id")"
-  printf '| %s | %s | %s | %s | %s | %s | %s | `%s` |\n' "$id" "$name" "$text" \
-    "${budget:-none}" "$rodata" "$data" "$bss" "${defines:-(none)}"
+  # The deeper of the two entry points; stack_usage.py exits 1 when either has
+  # no bound (recursion, or a frame that is not static) and says why.
+  if paths="$("$PYTHON" "$HERE/stack_usage.py" "$WORK/core.ci" \
+    tmd_apply tmd_apply_patch_from_memory)"; then
+    stack="$(echo "$paths" | awk '$2 > max { max = $2 } END { print max }')"
+  else
+    stack=unbounded
+  fi
+  budget="$(budget_for "$id" 2)"
+  stack_budget="$(budget_for "$id" 3)"
+  printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s | `%s` |\n' "$id" "$name" \
+    "$text" "${budget:-none}" "$rodata" "$data" "$bss" "$stack" \
+    "${stack_budget:-none}" "${defines:-(none)}"
   if [ "$CHECK" = 1 ] && [ -z "$budget" ]; then
     echo "measure_size: $id has no budget in $BUDGET_FILE" >&2
     over=1
   elif [ "$CHECK" = 1 ] && [ "$text" -gt "$budget" ]; then
     echo "measure_size: $id is $text B, over its budget of $budget B" >&2
+    over=1
+  fi
+  if [ "$CHECK" = 1 ] && [ -z "$stack_budget" ]; then
+    echo "measure_size: $id has no stack budget in $BUDGET_FILE" >&2
+    over=1
+  elif [ "$CHECK" = 1 ] && [ "$stack" = unbounded ]; then
+    echo "measure_size: $id has no stack bound" >&2
+    over=1
+  elif [ "$CHECK" = 1 ] && [ "$stack" -gt "$stack_budget" ]; then
+    echo "measure_size: $id peak stack is $stack B, over its budget of $stack_budget B" >&2
     over=1
   fi
 done <<EOF

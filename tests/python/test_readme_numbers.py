@@ -11,11 +11,12 @@ moves a number fails here until the README is updated:
 - the committed models themselves, from `examples/modelgen/make_models.py`
   with the TensorFlow version its README names. Skipped without TensorFlow,
   or with another version.
-- the footprint table, from `tests/size/measure_size.sh`, with the compiler
-  the README names. Another compiler version gives other sizes, so the test
-  skips, unless README_FOOTPRINT_REQUIRED=1 (set in CI's size job): then a
-  different version fails, and the README needs measuring again. Skipped
-  without arm-none-eabi-gcc (CROSS_CC overrides the compiler).
+- the footprint table (code, data and peak stack), from
+  `tests/size/measure_size.sh`, with the compiler the README names. Another
+  compiler version gives other sizes, so the test skips, unless
+  README_FOOTPRINT_REQUIRED=1 (set in CI's size job): then a different
+  version fails, and the README needs measuring again. Skipped without
+  arm-none-eabi-gcc (CROSS_CC overrides the compiler).
 """
 
 import os
@@ -188,6 +189,7 @@ def measured_sizes():
             "Code": int(row["Code (.text)"]),
             "Read-only data": int(row["Read-only data (.rodata)"]),
             "Static RAM": int(row[".data"]) + int(row[".bss"]),
+            "Peak stack": int(row["Peak stack"]),
         }
     return sizes
 
@@ -212,7 +214,7 @@ def test_footprint_table_matches_measure_size():
     rows = markdown_table(section)
     assert {row["Build"] for row in rows} == set(measured), "one row per configuration"
     for row in rows:
-        for column in ("Code", "Read-only data", "Static RAM"):
+        for column in ("Code", "Read-only data", "Static RAM", "Peak stack"):
             assert size_bytes(row[column]) == measured[row["Build"]][column], (
                 row["Build"],
                 column,
