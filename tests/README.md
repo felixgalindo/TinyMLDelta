@@ -10,7 +10,7 @@ can be reproduced locally.
 |------|------|
 | `python/` | pytest for PatchGen: diff/RLE/chunk-splitting units, atomic write, `--slot-size`, **LZ4**, **COPY/ADD** and **ONNX** round-trips (patch, apply, compare with target) |
 | `python/test_format_copyadd.py` | The COPY/ADD format: varint encoding and malformed varints, round-trips with and without LZ4, each ADD encoding, LZ4 records within the window, the u16 record limit, size against positional chunks, and the validator and reference applier rejecting a bad CRC, header field, record or trailing bytes, and malformed metadata in either format |
-| `python/test_metadata.py` | The TFLite metadata extractor on the models in `examples/modelgen/` (needs `tflite`) |
+| `python/test_metadata.py` | The TFLite metadata extractor on the committed models in `examples/posix/` (needs `tflite`) |
 | `python/test_patchgen_meta.py` | PatchGen's metadata: derived from a TFLite target by default, explicit values, `--arena-factor 0`, `--no-meta`, `--auto-meta`, a non-TFLite target, no `tflite` package, an unreadable model |
 | `python/applier.py` | Pure-Python reference applier used as the oracle: COPY/ADD (with the whole-patch CRC) and positional chunks (RAW, RLE, LZ4), with metadata, base and target digest checks; rejects old COPY/ADD, as the core does |
 | `c/unit_tests.c` | Per-function C unit tests; reaches the core's `static` helpers by including the core source: range check, flash and memory CRC, the COPY/ADD block writer and its RLE fill, record varints, RLE length and streaming decode, LZ4 block decode, the metadata parser, required tags in every combination, guardrails, signature hook |

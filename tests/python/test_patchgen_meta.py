@@ -17,7 +17,7 @@ from conftest import CLI_DIR, PATCHGEN, REPO_ROOT
 
 pg = importlib.import_module("tinymldelta_patchgen")
 
-MODELS = os.path.join(REPO_ROOT, "examples", "modelgen")
+MODELS = os.path.join(REPO_ROOT, "examples", "posix")  # committed TFLite models
 BASE = os.path.join(MODELS, "base.tflite")
 TARGET = os.path.join(MODELS, "target.tflite")
 ARENA, ABI, OPSET, IO = 0x01, 0x02, 0x03, 0x04

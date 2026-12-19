@@ -249,7 +249,7 @@ check "required metadata, REQ_ARENA_BYTES missing (nor)" norreq "" --expect GUAR
 # PatchGen's default output for a TFLite model carries the metadata it derives
 # (with the tflite package), which the default firmware accepts, and so does
 # firmware that requires the arena and ABI tags.
-MB="$ROOT/examples/modelgen/base.tflite" MT="$ROOT/examples/modelgen/target.tflite"
+MB="$ROOT/examples/posix/base.tflite" MT="$ROOT/examples/posix/target.tflite"
 patchgen "$MB" "$MT" "$WORK/model.tmd"
 check "tflite model, default patch (nor)" nor "$MT" "$MB" "$WORK/model.tmd" "$O" "$SLOT"
 if "$PY" -c "import tflite" >/dev/null 2>&1; then

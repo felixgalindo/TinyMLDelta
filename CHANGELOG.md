@@ -97,7 +97,7 @@ and releases will be tagged with a stated wire-format compatibility policy
   `tflite` package is installed, and prints each TLV and where its value came
   from. For another file type, or without the package, it writes none and says
   why. `--auto-meta` now fails when it cannot derive them, and an unreadable
-  TFLite file is an error. The models in `examples/modelgen/` gain 22 bytes of
+  TFLite file is an error. A patch for a TFLite target gains 22 bytes of
   metadata.
 - The core rejects metadata with a standard tag of the wrong length or
   repeated, or that ends inside a TLV, with `TMD_STATUS_ERR_HDR`; it ignored
