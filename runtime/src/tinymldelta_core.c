@@ -14,8 +14,8 @@
 #if TMD_FEAT_LOG
 #define TMD_LOG(...) \
   do { \
-    const tmd_ports_t* P = tmd_ports(); \
-    if (P && P->log) P->log(__VA_ARGS__); \
+    const tmd_ports_t* tmd_log_ports_ = tmd_ports(); \
+    if (tmd_log_ports_ && tmd_log_ports_->log) tmd_log_ports_->log(__VA_ARGS__); \
   } while (0)
 #else
 #define TMD_LOG(...) do {} while (0)
@@ -277,7 +277,7 @@ static tmd_status_t tmd_parse_meta(const uint8_t* buf,
         break;
       case TMD_META_TFLM_ABI:
         if (tlv->len == 2) {
-          meta->tflm_abi = (uint16_t)val[0] | ((uint16_t)val[1] << 8);
+          meta->tflm_abi = (uint16_t)((uint16_t)val[0] | ((uint16_t)val[1] << 8));
           TMD_LOG("TinyMLDelta: meta.tflm_abi=%u\n",
                   (unsigned)meta->tflm_abi);
         }
