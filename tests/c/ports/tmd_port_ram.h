@@ -3,8 +3,9 @@
  *
  * Implements tmd_ports_t / tmd_layout_t over two heap-allocated slots and a
  * small journal area. Writes behave like RAM (any byte can be rewritten), so
- * this port cannot catch bugs that depend on real flash semantics; a NOR-flash
- * test port is planned alongside it (roadmap 2.1).
+ * this port cannot catch bugs that depend on real flash semantics; that is what
+ * tmd_port_nor.h is for. Positional chunk patches overwrite bytes in place, so
+ * their tests run here.
  *
  * Started as a copy of examples/UnoQ_TinyMLDeltaDemo/common/tmd_port_memory.h.
  * The example keeps its own copy because its deploy scripts push that file to
@@ -14,7 +15,7 @@
  *   #include "tmd_port_ram.h"
  *   tmd_mem_setup(base_data, base_len, slot_size);
  *   tmd_apply_patch_from_memory(patch, patch_len);
- *   const uint8_t *result = tmd_mem_result(&result_len);
+ *   const uint8_t *result = tmd_mem_slot(tmd_mem_active());
  *   tmd_mem_cleanup();
  *
  * License: Apache-2.0
@@ -84,17 +85,11 @@ static void tmd_mem_setup(const uint8_t* base_data, size_t base_len, size_t slot
   g_layout.meta_size = (uint32_t)TMD_PORT_META_SIZE;
 }
 
-/*
- * After a successful patch apply, returns a pointer to the updated model
- * data and sets *out_len to the model size (trailing 0xFF trimmed).
- */
-static const uint8_t* tmd_mem_result(size_t* out_len) {
-  const uint8_t* data = (g_active == 0) ? g_slot_a_buf.data() : g_slot_b_buf.data();
-  size_t len = g_slot_size;
-  while (len > 0 && data[len - 1] == 0xFF) --len;
-  *out_len = len;
-  return data;
+/* Slot contents (0 = A, 1 = B) and the active slot, for test checks. */
+static const uint8_t* tmd_mem_slot(uint8_t idx) {
+  return (idx == 0) ? g_slot_a_buf.data() : g_slot_b_buf.data();
 }
+static uint8_t tmd_mem_active() { return g_active; }
 
 /*
  * Release backing storage after the result has been consumed.
