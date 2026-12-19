@@ -360,7 +360,11 @@ static tmd_status_t tmd_check_guardrails(const tmd_meta_state_t* meta) {
             (unsigned)TMD_FIRMWARE_TFLM_ABI);
     return TMD_STATUS_ERR_GUARDRAIL;
   }
+  /* With the default firmware hash of 0 the expansion reads "0u && h && h != 0u",
+   * which cppcheck flags as redundant; the check matters when firmware sets a
+   * hash. The guardrails are reworked in roadmap 1.7. */
   if (TMD_FIRMWARE_OPSET_HASH &&
+      /* cppcheck-suppress knownConditionTrueFalse */
       meta->opset_hash &&
       meta->opset_hash != TMD_FIRMWARE_OPSET_HASH) {
     TMD_LOG("TinyMLDelta: opset hash mismatch\n");
@@ -368,6 +372,7 @@ static tmd_status_t tmd_check_guardrails(const tmd_meta_state_t* meta) {
   }
 #if TMD_ENFORCE_IO_HASH
   if (TMD_FIRMWARE_IO_HASH &&
+      /* cppcheck-suppress knownConditionTrueFalse ; see the opset check above */
       meta->io_hash &&
       meta->io_hash != TMD_FIRMWARE_IO_HASH) {
     TMD_LOG("TinyMLDelta: IO hash mismatch\n");
