@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Run the port-conformance check (tmd_conformance.c) where it can run on a
+# host: on the NOR-flash test port at write blocks 1, 8 and 16 and on lenient
+# flash, and on the POSIX example port. Then give the NOR port one defect at a
+# time and expect the check that covers it to fail.
+#
+# Honors CC, CXX, CFLAGS, CXXFLAGS and the warning flags (see common.sh), PY
+# (for the POSIX flash image) and RUNNER, which wraps the binaries.
+# License: Apache-2.0
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=../c/common.sh
+. "$ROOT/tests/c/common.sh"
+PY="${PY:-python3}"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+INC="-I$ROOT/runtime/include -I$ROOT/tests/c/ports -I$HERE"
+echo "[build] conformance check + core on the NOR-flash test port and on the POSIX port"
+# shellcheck disable=SC2086  # flag lists are intentionally word-split
+$CC $CFLAGS $TMD_STD_CFLAGS $TMD_WARN_CFLAGS $INC -c "$ROOT/runtime/src/tinymldelta_core.c" \
+  -o "$WORK/core.o"
+# shellcheck disable=SC2086
+$CC $CFLAGS $TMD_STD_CFLAGS $TMD_WARN_CFLAGS $INC -c "$HERE/tmd_conformance.c" \
+  -o "$WORK/conformance.o"
+# shellcheck disable=SC2086
+$CXX $CXXFLAGS $TMD_STD_CXXFLAGS $TMD_WARN_CXXFLAGS $INC -c "$HERE/nor_main.cpp" \
+  -o "$WORK/nor_main.o"
+# shellcheck disable=SC2086
+$CXX $CXXFLAGS "$WORK/core.o" "$WORK/conformance.o" "$WORK/nor_main.o" -o "$WORK/conformance_nor"
+# The POSIX port is example code with its own flags (its Makefile's -std=c11);
+# the check and the core keep the strict set.
+# shellcheck disable=SC2086
+$CC $CFLAGS -std=c11 -Wall -Wextra -Werror $INC -I"$ROOT/examples/posix" \
+  -c "$ROOT/examples/posix/tinymldelta_ports_posix.c" -o "$WORK/posix_port.o"
+# shellcheck disable=SC2086
+$CC $CFLAGS $TMD_STD_CFLAGS $TMD_WARN_CFLAGS $INC -c "$HERE/posix_main.c" -o "$WORK/posix_main.o"
+# shellcheck disable=SC2086
+$CC $CFLAGS "$WORK/core.o" "$WORK/conformance.o" "$WORK/posix_port.o" "$WORK/posix_main.o" \
+  -o "$WORK/conformance_posix"
+
+pass=0
+fail=0
+result() {  # result <label> <ok 0|1> <log>
+  if [ "$2" = 0 ]; then
+    echo "  [PASS] $1"
+    pass=$((pass + 1))
+  else
+    echo "  [FAIL] $1"
+    sed 's/^/         /' "$3" | tail -n 12
+    fail=$((fail + 1))
+  fi
+}
+# conforms <label> <command...>: every check passes.
+conforms() {
+  local label=$1
+  shift
+  local ok=0
+  ${RUNNER:-} "$@" >"$WORK/out.log" 2>&1 || ok=1
+  grep -q "all .* checks passed" "$WORK/out.log" || ok=1
+  result "$label: $(tail -n 1 "$WORK/out.log")" "$ok" "$WORK/out.log"
+}
+# catches <defect> <check>: the check that covers the defect fails.
+catches() {
+  local ok=0
+  if ${RUNNER:-} "$WORK/conformance_nor" --write-block 8 --defect "$1" >"$WORK/out.log" 2>&1; then
+    ok=1
+  fi
+  grep -q "^FAIL $2:" "$WORK/out.log" || ok=1
+  result "defect $1 fails the $2 check" "$ok" "$WORK/out.log"
+}
+
+echo "[conforming ports]"
+for wb in 1 8 16; do
+  conforms "NOR port, write block $wb" "$WORK/conformance_nor" --write-block "$wb"
+done
+conforms "NOR port, lenient" "$WORK/conformance_nor" --lenient
+"$PY" "$ROOT/examples/posix/make_flash.py" --flash "$WORK/flash.bin" \
+  --base "$ROOT/examples/posix/base.tflite" >/dev/null
+conforms "POSIX example port" "$WORK/conformance_posix" "$WORK/flash.bin" "$WORK/active_slot.txt"
+
+echo "[defects found]"
+catches erase-noop erase
+catches write-short program
+catches read-offset erase
+catches crc-wrong crc32
+catches active-bad active
+catches flip-noop flip
+catches slots-differ layout
+catches block-odd layout
+
+echo
+echo "$pass passed, $fail failed"
+if [ "$fail" -eq 0 ]; then echo "OK"; else echo "FAIL"; fi
+[ "$fail" -eq 0 ]

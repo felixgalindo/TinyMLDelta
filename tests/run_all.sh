@@ -63,4 +63,10 @@ if [ -n "$san_c" ]; then
 else
   PY="$PY" "$ROOT/tests/fuzz/run_fuzz.sh"
 fi
+echo; echo "== Port conformance (NOR test port, POSIX example port, defects) =="
+if [ -n "$san_c" ]; then
+  CFLAGS="$san_c" CXXFLAGS="$san_cxx" PY="$PY" "$ROOT/tests/conformance/run_conformance.sh"
+else
+  PY="$PY" "$ROOT/tests/conformance/run_conformance.sh"
+fi
 echo; echo "ALL LOCAL TESTS PASSED"
