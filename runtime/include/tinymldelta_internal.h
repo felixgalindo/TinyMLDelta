@@ -159,9 +159,9 @@ enum {
 /** True for a COPY/ADD-format header: version 1 and TMD_FLAG_RECORDS. */
 #define TMD_IS_RECORDS(h) ((h)->v == TMD_VERSION && ((h)->flags & TMD_FLAG_RECORDS))
 
-/* Old COPY/ADD opcodes (TMD_FLAG_COPYADD set, TMD_FLAG_RECORDS clear):
- *   OP_ADD : [u8=0][enc u8][len u32][crc u32?][data...]  RAW data at the cursor
- *   OP_COPY: [u8=1][src_off u32][len u32]                copy from active slot
+/* A header with TMD_FLAG_COPYADD set and TMD_FLAG_RECORDS clear is the old
+ * COPY/ADD layout, which the COPY/ADD format replaced; the core rejects it
+ * with TMD_STATUS_ERR_UNSUPPORTED.
  *
  * The COPY/ADD format (v = 1, algo = 1, flags = TMD_FLAG_COPYADD |
  * TMD_FLAG_RECORDS):

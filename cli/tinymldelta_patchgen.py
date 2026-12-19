@@ -8,10 +8,10 @@
 
 This tool computes a compact binary patch between a "base" and "target"
 TFLite model (or any pair of binary blobs) and emits a TinyMLDelta patch
-file with the following on-the-wire format:
+file in one of two wire formats (docs/wire-format.md):
 
-  [header] [TLVs...] [chunk headers + data...]     (positional, the default)
-  [header] [TLVs...] [COPY/ADD ops...]              (--copy-add)
+  [header] [TLVs...] [COPY/ADD records...] [CRC-32]  (COPY/ADD, the default)
+  [header] [TLVs...] [chunk headers + data...]       (--format positional)
 
 Where:
 
@@ -24,12 +24,14 @@ Where:
         * opset hash
         * I/O hash
 
-  - Each chunk describes a byte run to overwrite at a given offset, with
-    optional RLE compression and per-chunk CRC32.
+  - A COPY/ADD patch rebuilds the target in order: COPY takes a run of the base,
+    ADD supplies new bytes (RAW, RLE or LZ4). One CRC-32 covers the whole
+    patch. The device needs TMD_FEAT_COPYADD (the default), and it works on
+    NOR flash.
 
-  - A COPY/ADD patch instead rebuilds the target in order: COPY takes a run
-    of the base, ADD supplies new bytes (RAW, with a CRC32). It needs a
-    device built with TMD_FEAT_COPYADD and is the one that works on NOR flash.
+  - A positional chunk describes a byte run to overwrite at a given
+    offset, with optional RLE or LZ4 compression and a per-chunk CRC32. It
+    needs RAM-like storage and a device built with TMD_FEAT_LEGACY_CHUNKS.
 
 Usage (basic):
     python3 tinymldelta_patchgen.py base.tflite target.tflite patch.tmd
@@ -247,75 +249,6 @@ def build_copyadd_ops(base: bytes, target: bytes, min_copy: int = 16, k: int = 8
             i += 1
     if lit:
         ops.append(("ADD", bytes(lit)))
-    return ops
-
-
-def write_copyadd_patch(
-    out_path: str,
-    base: bytes,
-    target: bytes,
-    algo: str,
-    min_copy: int = 16,
-    meta: bytes = b"",
-):
-    """Write a COPY/ADD opcode-stream patch atomically. Returns the op list.
-
-    `meta` is the TLV metadata block; it goes between the header and the op
-    stream, as in positional patches, so the device checks its guardrails
-    before building anything. The file is re-parsed before it replaces
-    `out_path`.
-    """
-    ops = build_copyadd_ops(base, target, min_copy=min_copy)
-    if len(ops) > 0xFFFF:
-        raise ValueError(f"too many ops ({len(ops)}); chunks_n is u16")
-    if len(meta) > 0xFFFF:
-        raise ValueError(f"metadata too large ({len(meta)} bytes); meta_len is u16")
-
-    if algo == "crc32":
-        algo_v, has_crc = ALGO_CRC32, 1
-        base_chk = struct.pack("<I", zlib.crc32(base) & 0xFFFFFFFF) + b"\x00" * 28
-        tgt_chk = struct.pack("<I", zlib.crc32(target) & 0xFFFFFFFF) + b"\x00" * 28
-    else:
-        algo_v, has_crc = ALGO_NONE, 0
-        base_chk = tgt_chk = b"\x00" * 32
-
-    tmp = out_path + ".tmp"
-    try:
-        with open(tmp, "wb") as f:
-            f.write(
-                struct.pack(
-                    HDR_FMT,
-                    1,
-                    algo_v,
-                    len(ops),
-                    len(base),
-                    len(target),
-                    base_chk,
-                    tgt_chk,
-                    len(meta),
-                    FLAG_COPYADD,
-                )
-            )
-            f.write(meta)
-            for op in ops:
-                if op[0] == "COPY":
-                    _, src, length = op
-                    f.write(struct.pack("<BII", OP_COPY, src, length))
-                else:
-                    # ADD ships the genuinely-changed bytes verbatim (RAW). The
-                    # COPY ops carry the compression; literals are usually
-                    # high-entropy, so RAW keeps the device decoder trivial.
-                    raw = op[1]
-                    f.write(struct.pack("<BBI", OP_ADD, ENC_RAW, len(raw)))
-                    if has_crc:
-                        f.write(struct.pack("<I", zlib.crc32(raw) & 0xFFFFFFFF))
-                    f.write(raw)
-        validate_copyadd_file(tmp, expected_ops=len(ops))
-        os.replace(tmp, out_path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
     return ops
 
 
@@ -582,11 +515,12 @@ def tlv(tag: int, payload: bytes) -> bytes:
 def validate_patch_file(path: str, expected_chunks: int, lz4_window: Optional[int] = None) -> None:
     """Re-parse a written patch and confirm it is internally consistent.
 
-    Handles every format PatchGen writes: COPY/ADD (see parse_records), old
-    COPY/ADD (see validate_copyadd_file) and positional chunks, for which it
-    walks the chunk records. Checks that the declared record count matches what
-    is present and that the file is consumed exactly (no short or trailing
-    bytes). Raises ValueError on any inconsistency.
+    Handles both formats PatchGen writes: COPY/ADD (see parse_records) and
+    positional chunks, for which it walks the chunk records. Checks that the
+    declared record count matches what is present and that the file is
+    consumed exactly (no short or trailing bytes). An old COPY/ADD patch, which
+    the COPY/ADD format replaced, is rejected. Raises ValueError on any
+    inconsistency.
     """
     with open(path, "rb") as f:
         buf = f.read()
@@ -600,8 +534,9 @@ def validate_patch_file(path: str, expected_chunks: int, lz4_window: Optional[in
             raise ValueError(f"header records={chunks_n} != written {expected_chunks}")
         return
     if flags & FLAG_COPYADD:
-        validate_copyadd_file(path, expected_chunks)
-        return
+        raise ValueError(
+            "old COPY/ADD patches are no longer supported; the COPY/ADD format replaced them"
+        )
     if chunks_n != expected_chunks:
         raise ValueError(f"header chunks_n={chunks_n} != written {expected_chunks}")
     has_crc = 1 if algo == ALGO_CRC32 else 0
@@ -616,43 +551,6 @@ def validate_patch_file(path: str, expected_chunks: int, lz4_window: Optional[in
             raise ValueError(f"truncated chunk payload at idx {i}")
     if pos != len(buf):
         raise ValueError(f"trailing bytes after chunks ({len(buf) - pos})")
-
-
-def validate_copyadd_file(path: str, expected_ops: int) -> None:
-    """Re-parse a written COPY/ADD patch and confirm it is internally consistent.
-
-    Checks the COPY/ADD flag, that the header's op count matches what is
-    present, that every op is complete, and that the file is consumed exactly.
-    Raises ValueError on any inconsistency.
-    """
-    with open(path, "rb") as f:
-        buf = f.read()
-    hs = struct.calcsize(HDR_FMT)
-    if len(buf) < hs:
-        raise ValueError("patch shorter than header")
-    (_v, algo, ops_n, _bl, _tl, _bc, _tc, meta_len, flags) = struct.unpack(HDR_FMT, buf[:hs])
-    if not flags & FLAG_COPYADD:
-        raise ValueError("COPY/ADD flag not set")
-    if ops_n != expected_ops:
-        raise ValueError(f"header ops={ops_n} != written {expected_ops}")
-    has_crc = algo == ALGO_CRC32
-    pos = hs + meta_len
-    for i in range(ops_n):
-        if pos >= len(buf):
-            raise ValueError(f"truncated op at idx {i}")
-        if buf[pos] == OP_COPY:
-            pos += 9  # op, src u32, len u32
-        elif buf[pos] == OP_ADD:
-            if pos + 6 > len(buf):
-                raise ValueError(f"truncated ADD header at idx {i}")
-            (ln,) = struct.unpack("<I", buf[pos + 2 : pos + 6])
-            pos += 6 + (4 if has_crc else 0) + ln
-        else:
-            raise ValueError(f"unknown op {buf[pos]} at idx {i}")
-        if pos > len(buf):
-            raise ValueError(f"truncated op at idx {i}")
-    if pos != len(buf):
-        raise ValueError(f"trailing bytes after ops ({len(buf) - pos})")
 
 
 def debug_print_patch_header(path: str) -> None:
@@ -706,7 +604,7 @@ def main() -> None:
       1) Reads the base and target model bytes.
       2) Optionally derives TFLite metadata (arena, ABI, opset, I/O hash) and
          applies manual metadata overrides.
-      3) With --copy-add, writes a COPY/ADD opcode stream; otherwise computes
+      3) Writes COPY/ADD records, or with --format positional computes
          byte-level diffs (merging nearby runs) for a positional patch.
       4) Encodes everything into the TinyMLDelta patch wire format.
     """
@@ -721,41 +619,39 @@ def main() -> None:
         help="header digest mode (default: crc32)",
     )
     ap.add_argument(
-        "--merge-gap",
-        type=int,
-        default=16,
-        help="merge diffs closer than this many bytes",
-    )
-    ap.add_argument(
         "--format",
         choices=["positional", "copyadd"],
-        default="positional",
-        help="patch format (default positional). copyadd is COPY/ADD records with varint fields, "
-        "RAW/RLE/LZ4 ADD payloads and a whole-patch CRC; the device core does "
-        "not apply it yet",
+        default="copyadd",
+        help="patch format (default copyadd): COPY/ADD records with RAW/RLE/LZ4 ADD "
+        "payloads and a whole-patch CRC (device needs TMD_FEAT_COPYADD, the "
+        "default). 'positional' writes chunks in place, which need RAM-like storage "
+        "and TMD_FEAT_LEGACY_CHUNKS",
     )
-    ap.add_argument(
-        "--copy-add",
-        action="store_true",
-        help="emit a COPY/ADD opcode stream (structure-aware; handles offset "
-        "shifts/growth; device needs TMD_FEAT_COPYADD)",
-    )
+    # The old COPY/ADD layout was replaced; the option stays only to say so.
+    ap.add_argument("--copy-add", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument(
         "--lz4",
         action="store_true",
-        help="enable LZ4 chunk encoding (needs the lz4 package; device needs TMD_FEAT_LZ4TINY)",
+        help="also try LZ4 for ADD payloads or positional chunks (needs the lz4 package; "
+        "device needs TMD_FEAT_LZ4TINY)",
     )
     ap.add_argument(
         "--lz4-window",
         type=int,
         default=4096,
-        help="max decoded bytes per LZ4 chunk (must be <= device TMD_LZ4_WINDOW)",
+        help="max decoded bytes per LZ4 block (must be <= device TMD_LZ4_WINDOW)",
+    )
+    ap.add_argument(
+        "--merge-gap",
+        type=int,
+        default=16,
+        help="positional: merge diffs closer than this many bytes",
     )
     ap.add_argument(
         "--min-chunk",
         type=int,
         default=8,
-        help="coalesce tiny diffs into their predecessor if nearby",
+        help="positional: coalesce tiny diffs into their predecessor if nearby",
     )
 
     # Auto metadata from the target TFLite model
@@ -798,17 +694,17 @@ def main() -> None:
     )
 
     args = ap.parse_args()
+    if args.copy_add:
+        ap.error(
+            "--copy-add was removed: the COPY/ADD format, the default, has "
+            "compressed ADD payloads; drop the option"
+        )
     if args.lz4 and lz4_compress is None:
         ap.error("--lz4 needs the lz4 package (pip install lz4)")
     if args.format == "copyadd" and args.algo != "crc32":
         ap.error("--format copyadd needs --algo crc32: its digests and trailer are CRC-32")
     if args.lz4_window < 1:
         ap.error("--lz4-window must be at least 1")
-    if args.format == "positional" and args.copy_add and args.lz4:
-        ap.error(
-            "--lz4 encodes positional chunks; COPY/ADD patches carry RAW ADD "
-            "payloads, so it cannot be combined with --copy-add"
-        )
 
     # 1) Load models
     with open(args.base, "rb") as f:
@@ -870,18 +766,6 @@ def main() -> None:
             f"Records: {len(records)}  (COPY={n_copy}, ADD={len(records) - n_copy})  "
             f"Meta: {len(meta)} bytes"
         )
-        debug_print_patch_header(args.out)
-        _print_auto_meta(args, req_arena, tflm_abi, opset, io_hash)
-        return
-
-    # 3b) Old COPY/ADD opcode-stream mode (structure-aware) is a separate write
-    # path.
-    if args.copy_add:
-        ops = write_copyadd_patch(args.out, base, target, args.algo, meta=bytes(meta))
-        n_copy = sum(1 for o in ops if o[0] == "COPY")
-        n_add = len(ops) - n_copy
-        print(f"TinyMLDelta COPY/ADD patch written: {args.out}")
-        print(f"Ops: {len(ops)}  (COPY={n_copy}, ADD={n_add})  Meta: {len(meta)} bytes")
         debug_print_patch_header(args.out)
         _print_auto_meta(args, req_arena, tflm_abi, opset, io_hash)
         return

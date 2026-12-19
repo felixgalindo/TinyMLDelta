@@ -45,7 +45,7 @@ and releases will be tagged with a stated wire-format compatibility policy
   `TMD_FEAT_COPYADD=1`. It checks the length, the whole-patch CRC, `algo` and
   `flags` before anything else, then builds the inactive slot record by record,
   decoding RLE and (with `TMD_FEAT_LZ4TINY`) LZ4 ADD payloads into the slot
-  writer. Code on Cortex-M4 for a NOR-flash build: 1,892 B, or 2,148 B with
+  writer. Code on Cortex-M4 for a NOR-flash build: 1,892 B, or 2,140 B with
   LZ4 (`tests/size/measure_size.sh`, which adds that configuration). Without
   `TMD_FEAT_COPYADD` a COPY/ADD patch is rejected with
   `TMD_STATUS_ERR_UNSUPPORTED` before any flash write.

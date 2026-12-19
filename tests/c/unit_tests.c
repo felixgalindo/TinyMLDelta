@@ -10,6 +10,7 @@
  */
 #define TMD_FEAT_LZ4TINY        1
 #define TMD_FEAT_COPYADD        1
+#define TMD_FEAT_LEGACY_CHUNKS  1 /* the positional RLE helpers */
 #define TMD_FEAT_VERIFY_SIG     1
 #define TMD_FIRMWARE_OPSET_HASH 0x1234abcdu
 #define TMD_ENFORCE_IO_HASH     1

@@ -79,25 +79,27 @@ def test_find_diffs_growth_tail():
 
 
 def test_large_region_does_not_exceed_uint16(make_patch):
-    """A >64 KB contiguous diff must be split, not crash (was a struct.error)."""
+    """A >64 KB contiguous diff must be split into positional chunks with u16
+    lengths, not crash (was a struct.error)."""
     base = bytes(200_000)
     target = bytearray(base)
     for i in range(5_000, 180_000):
         target[i] = 0xAB
-    patch = make_patch(base, bytes(target))  # would raise if patchgen crashed
+    patch = make_patch(base, bytes(target), extra=["--format", "positional"])  # raised before
     assert len(patch) > 0
 
 
 # --- atomic / validated write --------------------------------------------- #
 
 
-def test_patch_file_self_consistent_and_no_temp_left(make_patch, tmp_path):
+@pytest.mark.parametrize("fmt", ["copyadd", "positional"])
+def test_patch_file_self_consistent_and_no_temp_left(make_patch, tmp_path, fmt):
     """The written patch re-parses exactly, and no .tmp file is left behind."""
     base = bytes(3000)
     target = bytearray(base)
     for i in range(100, 2900):
         target[i] = 0xCD
-    patch = make_patch(base, bytes(target))
+    patch = make_patch(base, bytes(target), extra=["--format", fmt])
 
     hs = struct.calcsize(pg.HDR_FMT)
     chunks_n = struct.unpack(pg.HDR_FMT, patch[:hs])[2]
@@ -109,45 +111,9 @@ def test_patch_file_self_consistent_and_no_temp_left(make_patch, tmp_path):
     assert not list(tmp_path.glob("*.tmp"))  # atomic replace cleaned up
 
 
-def test_copyadd_patch_file_self_consistent(make_patch, tmp_path):
-    """A COPY/ADD patch re-parses exactly: every op is complete, none is left over."""
-    base = bytes(range(256)) * 20
-    target = base[:1000] + b"\x11" * 50 + base[1000:]
-    patch = make_patch(base, target, extra=["--copy-add"])
-
-    hs = struct.calcsize(pg.HDR_FMT)
-    ops_n = struct.unpack(pg.HDR_FMT, patch[:hs])[2]
-
-    p = tmp_path / "verify.tmd"
-    p.write_bytes(patch)
-    pg.validate_copyadd_file(str(p), ops_n)  # raises on any inconsistency
-    with pytest.raises(ValueError):
-        pg.validate_copyadd_file(str(p), ops_n + 1)
-    p.write_bytes(patch + b"\x00")
-    with pytest.raises(ValueError, match="trailing"):
-        pg.validate_copyadd_file(str(p), ops_n)
-
-
-# --- metadata in COPY/ADD patches ------------------------------------------ #
-
-
-def test_copyadd_patch_carries_metadata(make_patch):
-    """Metadata options reach COPY/ADD patches too (they were silently dropped)."""
-    base = bytes(range(256)) * 8
-    target = bytearray(base)
-    target[500:520] = b"\x77" * 20
-    patch = make_patch(base, bytes(target), extra=["--copy-add", "--req-arena", "100000"])
-
-    hs = struct.calcsize(pg.HDR_FMT)
-    meta_len, flags = struct.unpack(pg.HDR_FMT, patch[:hs])[7:9]
-    assert flags & pg.FLAG_COPYADD
-    want = pg.tlv(pg.TMD_META_REQ_ARENA_BYTES, struct.pack("<I", 100000))
-    assert meta_len == len(want)
-    assert patch[hs : hs + meta_len] == want
-
-
-def test_lz4_with_copyadd_is_refused(tmp_path):
-    """--lz4 encodes positional chunks only; with --copy-add it was silently ignored."""
+def test_copy_add_option_removed(tmp_path):
+    """The old COPY/ADD layout is gone: --copy-add exits with a usage error that
+    points to the COPY/ADD format, PatchGen's default."""
     import subprocess
     import sys
 
@@ -163,11 +129,10 @@ def test_lz4_with_copyadd_is_refused(tmp_path):
             str(tmp_path / "t"),
             str(tmp_path / "p.tmd"),
             "--copy-add",
-            "--lz4",
         ],
         capture_output=True,
         text=True,
     )
     assert res.returncode == 2
-    assert "--lz4" in res.stderr
+    assert "--copy-add" in res.stderr and "COPY/ADD format" in res.stderr
     assert not (tmp_path / "p.tmd").exists()

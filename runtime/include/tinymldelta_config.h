@@ -71,8 +71,8 @@
  *
  * RLE: Simple run-length encoding for repetitive deltas.
  * LZ4Tiny: LZ4 block decoding (PatchGen --lz4).
- * Both decode positional chunks and ADD records; old COPY/ADD
- * ADD payloads are RAW.
+ * Both decode ADD records and, with TMD_FEAT_LEGACY_CHUNKS,
+ * positional chunks.
  */
 #ifndef TMD_FEAT_RLE
 #define TMD_FEAT_RLE 1
@@ -81,26 +81,26 @@
 #define TMD_FEAT_LZ4TINY 0
 #endif
 
-/* COPY/ADD apply: COPY/ADD-format patches (PatchGen --format copyadd) and old
- * COPY/ADD patches (PatchGen --copy-add). Structure-aware: handles
- * serialization offset shifts and model growth. The core erases the inactive
- * slot and writes it once, in whole blocks, in order, so it works on NOR
- * flash. Without it, a COPY/ADD patch is rejected with TMD_STATUS_ERR_UNSUPPORTED. */
+/* COPY/ADD apply: the COPY/ADD format, PatchGen's default. Structure-aware:
+ * handles serialization offset shifts and model growth. The core erases the
+ * inactive slot and writes it once, in whole blocks, in order, so it works on
+ * NOR flash. Without it, a COPY/ADD patch is rejected with
+ * TMD_STATUS_ERR_UNSUPPORTED before anything is written. (Old COPY/ADD
+ * patches, which the COPY/ADD format replaced, are always rejected the same
+ * way.) */
 #ifndef TMD_FEAT_COPYADD
-#define TMD_FEAT_COPYADD 0
+#define TMD_FEAT_COPYADD 1
 #endif
 
-/* Positional chunk patches, PatchGen's default format today. The core copies
- * the active slot and writes the chunks over the copy, so they need storage
- * that rewrites bytes in place: RAM, a file, or a port that keeps a flash page
- * in RAM. On NOR flash, build with TMD_FEAT_LEGACY_CHUNKS=0 and
- * TMD_FEAT_COPYADD=1 and send COPY/ADD patches; the core then rejects a
- * positional patch with TMD_STATUS_ERR_UNSUPPORTED before writing anything,
- * and the positional path, RLE and LZ4 are not compiled in.
- * Default 1 until PatchGen emits COPY/ADD patches by default, which waits for
- * compressed ADD payloads (roadmap 1.3 and 1.4). */
+/* Positional chunk patches (PatchGen --format positional). The core copies the
+ * active slot and writes the chunks over the copy, so they need storage that
+ * rewrites bytes in place: RAM, a file, or a port that keeps a flash page in
+ * RAM. Off by default: the core then rejects a positional patch with
+ * TMD_STATUS_ERR_UNSUPPORTED before writing anything, and the positional path
+ * is not compiled in. Turn it on only to apply positional patches made before
+ * the COPY/ADD format. */
 #ifndef TMD_FEAT_LEGACY_CHUNKS
-#define TMD_FEAT_LEGACY_CHUNKS 1
+#define TMD_FEAT_LEGACY_CHUNKS 0
 #endif
 
 #if !TMD_FEAT_COPYADD && !TMD_FEAT_LEGACY_CHUNKS

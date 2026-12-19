@@ -33,10 +33,10 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 # name|defines
-CONFIGS="defaults (logging off)|
-COPY/ADD only, for NOR flash|-DTMD_FEAT_COPYADD=1 -DTMD_FEAT_LEGACY_CHUNKS=0
-COPY/ADD only with LZ4, for NOR flash|-DTMD_FEAT_COPYADD=1 -DTMD_FEAT_LEGACY_CHUNKS=0 -DTMD_FEAT_LZ4TINY=1
-LZ4 + COPY/ADD|-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1
+CONFIGS="defaults: COPY/ADD, RAW and RLE, CRC32, logging off|
+defaults + LZ4|-DTMD_FEAT_LZ4TINY=1
+COPY/ADD and positional chunks|-DTMD_FEAT_LEGACY_CHUNKS=1
+positional chunks only|-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1
 logging on|-DTMD_FEAT_LOG=1"
 
 echo "Compiler: $("$CROSS_CC" --version | head -1)"

@@ -1,14 +1,15 @@
 """Pure-Python reference applier for .tmd patches (test oracle).
 
-Mirrors the C runtime semantics for positional chunks and the old COPY/ADD
-layout: check the base digest, copy base, grow/shrink to target_len, then apply
-each chunk (verifying CRC, decoding RLE) at its offset, and check the result
-against the target digest.
-
 The COPY/ADD format (docs/wire-format.md) is written independently of PatchGen's
-parser, from the format description, in the order the core will use: header
+parser, from the format description, in the order the core uses: header
 sanity, whole-patch CRC, header fields, base digest, sequential build, cursor
 equal to target_len, target digest.
+
+Mirrors the C runtime semantics for positional chunks: check the base
+digest, copy base, grow/shrink to target_len, then apply each chunk (verifying
+CRC, decoding RLE or LZ4) at its offset, and check the result against the
+target digest. Old COPY/ADD patches, which the COPY/ADD format replaced, are
+rejected, as the core rejects them.
 
 Used by the roundtrip tests to assert patch(base, target) reconstructs target
 byte-exactly.
@@ -110,36 +111,6 @@ def read_varint(buf: bytes, p: int, end: int):
     raise ValueError("varint longer than 5 bytes")
 
 
-def _apply_copyadd(base, patch, nch, tlen, mlen, has_crc) -> bytes:
-    """Apply a COPY/ADD opcode-stream patch (mirrors the C runtime)."""
-    out = bytearray()
-    p = _HS + mlen
-    for _ in range(nch):
-        op = patch[p]
-        p += 1
-        if op == 1:  # COPY src_off,len from base
-            src, length = struct.unpack("<II", patch[p : p + 8])
-            p += 8
-            out += base[src : src + length]
-        else:  # ADD enc,len [crc] data
-            enc, length = struct.unpack("<BI", patch[p : p + 5])
-            p += 5
-            crc = None
-            if has_crc:
-                crc = struct.unpack("<I", patch[p : p + 4])[0]
-                p += 4
-            data = patch[p : p + length]
-            p += length
-            if crc is not None and (zlib.crc32(data) & 0xFFFFFFFF) != crc:
-                raise ValueError("ADD CRC mismatch")
-            if enc != 0:  # the C core accepted only RAW ADD payloads in the old layout
-                raise ValueError(f"old COPY/ADD ADD payloads must be RAW (enc={enc})")
-            out += data
-    if len(out) != tlen:
-        raise ValueError(f"COPY/ADD produced {len(out)} != target_len {tlen}")
-    return bytes(out)
-
-
 def _crc_digest(data: bytes) -> bytes:
     """CRC-32 digest as stored in the header's first four digest bytes."""
     return struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF)
@@ -158,15 +129,14 @@ def apply_patch(base: bytes, patch: bytes, lz4_window: int = 4096) -> bytes:
         return _apply_records(base, patch, lz4_window)
     if v != 1:
         raise ValueError(f"unsupported version {v}")
+    if flags & 0x0001:  # FLAG_COPYADD alone: the old COPY/ADD layout
+        raise ValueError("old COPY/ADD patches are no longer supported")
     if len(base) != blen:
         raise ValueError(f"base length {len(base)} != header base_len {blen}")
     if algo == 1 and _crc_digest(base) != bchk[:4]:
         raise ValueError("base digest mismatch")
 
-    if flags & 0x0001:  # FLAG_COPYADD: opcode stream, not positional chunks
-        out = _apply_copyadd(base, patch, nch, tlen, mlen, algo == 1)
-    else:
-        out = _apply_chunks(base, patch, nch, tlen, mlen)
+    out = _apply_chunks(base, patch, nch, tlen, mlen)
     if algo == 1 and _crc_digest(out) != tchk[:4]:
         raise ValueError("target digest mismatch")
     return out

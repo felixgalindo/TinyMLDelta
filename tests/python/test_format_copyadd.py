@@ -184,17 +184,13 @@ def test_copyadd_record_count_stays_within_u16(make_patch):
 
 
 def test_copyadd_not_larger_than_positional(make_patch):
-    """For the C suite's scattered and copyadd_shift cases, COPY/ADD is no
-    larger than the positional patch type each case uses."""
-    base, target = _cases()["scattered"]
-    pos = make_patch(base, target)
-    ca = make_patch(base, target, extra=CA)
-    assert len(ca) <= len(pos), (len(ca), len(pos))
-
-    base, target = _cases()["insertion"]
-    pos = make_patch(base, target, extra=["--copy-add"])
-    ca = make_patch(base, target, extra=CA)
-    assert len(ca) <= len(pos), (len(ca), len(pos))
+    """For the C suite's scattered and copyadd_shift (insertion) cases, COPY/ADD
+    is no larger than positional chunks."""
+    for name in ("scattered", "insertion"):
+        base, target = _cases()[name]
+        pos = make_patch(base, target, extra=["--format", "positional"])
+        ca = make_patch(base, target, extra=CA)
+        assert len(ca) <= len(pos), (name, len(ca), len(pos))
 
 
 # --- validation and rejection ----------------------------------------------- #
@@ -323,27 +319,35 @@ def test_lz4_without_the_package_is_an_error(tmp_path, fmt):
     assert not out.exists()
 
 
-@pytest.mark.parametrize("extra", [[], ["--copy-add"]], ids=["positional", "copyadd"])
-def test_format_positional_is_the_default(make_patch, extra):
-    """`--format positional` writes the same bytes as no `--format`, for both
-    version-1 bodies before the COPY/ADD format."""
+def test_format_copyadd_is_the_default(make_patch):
+    """No `--format` writes the same bytes as `--format copyadd`;
+    `--format positional` writes positional chunks."""
     base, target = _cases()["scattered"]
-    default = make_patch(base, target, extra=extra)
-    assert default[0] == 1
-    assert make_patch(base, target, extra=extra + ["--format", "positional"]) == default
-    assert apply_patch(base, default) == target
+    default = make_patch(base, target)
+    assert (default[0], default[78]) == (1, pg.FLAG_COPYADD | pg.FLAG_RECORDS)
+    assert make_patch(base, target, extra=CA) == default
+    pos = make_patch(base, target, extra=["--format", "positional"])
+    v, _algo, _n, _bl, _tl, _bc, _tc, _ml, flags = struct.unpack(pg.HDR_FMT, pos[:HS])
+    assert (v, flags) == (1, 0)
+    assert apply_patch(base, pos) == target
 
 
-def test_old_copyadd_add_must_be_raw(make_patch):
-    """The C core accepts only RAW ADD payloads in positional chunks; the
-    reference applier now agrees instead of decoding RLE."""
-    base = _rand(2000, 70)
-    target = base[:500] + _rand(40, 71) + base[540:]
-    patch = bytearray(make_patch(base, target, extra=["--copy-add"]))
-    start = _records_start(bytes(patch))
-    pos = start
-    while patch[pos] != pg.OP_ADD:
-        pos += 9  # skip COPY records
-    patch[pos + 1] = pg.ENC_RLE
-    with pytest.raises(ValueError, match="RAW"):
-        apply_patch(base, bytes(patch))
+def _old_copyadd_patch(base: bytes) -> bytes:
+    """An old COPY/ADD patch that copies the base: the layout the COPY/ADD
+    format replaced."""
+    digest = struct.pack("<I", zlib.crc32(base) & 0xFFFFFFFF) + bytes(28)
+    hdr = struct.pack(pg.HDR_FMT, 1, 1, 1, len(base), len(base), digest, digest, 0, 0x0001)
+    return hdr + struct.pack("<BII", 1, 0, len(base))
+
+
+def test_old_copyadd_is_rejected(tmp_path):
+    """The old COPY/ADD layout was dropped from the core; the validator and the
+    reference applier reject it too."""
+    base = _rand(64, 70)
+    patch = _old_copyadd_patch(base)
+    p = tmp_path / "oldca.tmd"
+    p.write_bytes(patch)
+    with pytest.raises(ValueError, match="old COPY/ADD"):
+        pg.validate_patch_file(str(p), 1)
+    with pytest.raises(ValueError, match="old COPY/ADD"):
+        apply_patch(base, patch)

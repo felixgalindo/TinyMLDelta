@@ -24,8 +24,7 @@
 #endif
 
 /* The positional path decodes RLE straight to flash (TMD_USE_RLE); ADD
- * records decode RLE into the slot writer. Both use the LZ4 block decoder. Old
- * COPY/ADD ADD payloads are RAW. */
+ * records decode RLE into the slot writer. Both use the LZ4 block decoder. */
 #define TMD_USE_RLE     (TMD_FEAT_LEGACY_CHUNKS && TMD_FEAT_RLE)
 #define TMD_USE_REC_RLE (TMD_FEAT_COPYADD && TMD_FEAT_RLE)
 
@@ -197,7 +196,7 @@ static uint32_t tmd_crc32_update(uint32_t crc, const uint8_t* p, size_t n) {
 }
 #endif
 
-#if TMD_FEAT_COPYADD || TMD_FEAT_CRC32
+#if TMD_FEAT_CRC32
 /** @brief Little-endian uint32 at @p p (any alignment). */
 static uint32_t tmd_rd_u32(const uint8_t* p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
@@ -316,78 +315,6 @@ static tmd_status_t tmd_writer_begin(tmd_writer_t* w, const tmd_ports_t* P,
             (unsigned long)slot_dst->addr, (unsigned long)slot_dst->size);
     return TMD_STATUS_ERR_FLASH;
   }
-  return TMD_STATUS_OK;
-}
-
-/**
- * @brief Apply an old COPY/ADD opcode stream, building the inactive slot from
- *        cursor 0 (no slot pre-copy needed).
- *
- * Erases the inactive slot, then writes the target through tmd_writer_t: COPY
- * runs are read from the active slot, ADD runs are RAW literals from the patch.
- * The active slot is never written; on power loss the build restarts.
- *
- * @param write_block The port's write-block size (tmd_layout_t), 0 meaning 1.
- */
-static tmd_status_t tmd_apply_copyadd(const tmd_ports_t* P, const uint8_t* patch,
-                                      size_t patch_len, const tmd_hdr_t* hdr, size_t off,
-                                      const tmd_slot_t* slot_src,
-                                      const tmd_slot_t* slot_dst, uint32_t write_block) {
-  uint32_t cursor = 0;
-  uint8_t has_crc = (hdr->algo == 1);
-  tmd_writer_t w;
-  tmd_status_t st = tmd_writer_begin(&w, P, slot_dst, write_block);
-  if (st != TMD_STATUS_OK) return st;
-
-  for (uint32_t i = 0; i < hdr->chunks_n; ++i) {
-    if (patch_len - off < 1) return TMD_STATUS_ERR_HDR;
-    uint8_t op = patch[off++];
-
-    if (op == TMD_OP_COPY) {
-      if (patch_len - off < 8) return TMD_STATUS_ERR_HDR;
-      uint32_t src = tmd_rd_u32(patch + off);
-      uint32_t len = tmd_rd_u32(patch + off + 4);
-      off += 8;
-      if (!tmd_range_ok(src, len, slot_src->size) ||
-          !tmd_range_ok(cursor, len, slot_dst->size))
-        return TMD_STATUS_ERR_PARAM;
-      if (!tmd_writer_copy(&w, slot_src->addr + src, len)) return TMD_STATUS_ERR_FLASH;
-      cursor += len;
-    } else if (op == TMD_OP_ADD) {
-      if (patch_len - off < 5) return TMD_STATUS_ERR_HDR;
-      uint8_t enc = patch[off];
-      uint32_t len = tmd_rd_u32(patch + off + 1);
-      off += 5;
-      uint32_t crc_val = 0;
-      if (has_crc) {
-        if (patch_len - off < 4) return TMD_STATUS_ERR_HDR;
-        crc_val = tmd_rd_u32(patch + off);
-        off += 4;
-      }
-      if (len > patch_len - off) return TMD_STATUS_ERR_HDR;
-      const uint8_t* data = patch + off;
-      off += len;
-#if TMD_FEAT_CRC32
-      if (has_crc && P->crc32 && P->crc32(data, len) != crc_val)
-        return TMD_STATUS_ERR_INTEGRITY;
-#else
-      (void)crc_val;
-#endif
-      if (enc != 0) return TMD_STATUS_ERR_UNSUPPORTED;  /* ADD payloads are RAW */
-      if (!tmd_range_ok(cursor, len, slot_dst->size)) return TMD_STATUS_ERR_PARAM;
-      if (!tmd_writer_put(&w, data, len)) return TMD_STATUS_ERR_FLASH;
-      cursor += len;
-    } else {
-      return TMD_STATUS_ERR_UNSUPPORTED;
-    }
-  }
-
-  if (cursor != hdr->target_len) {
-    TMD_LOG("TinyMLDelta: COPY/ADD cursor %lu != target_len %lu\n", (unsigned long)cursor,
-            (unsigned long)hdr->target_len);
-    return TMD_STATUS_ERR_INTERNAL;
-  }
-  if (!tmd_writer_finish(&w)) return TMD_STATUS_ERR_FLASH;
   return TMD_STATUS_OK;
 }
 
@@ -971,8 +898,9 @@ static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
  *   1. Check the header; for a COPY/ADD patch, also the whole-patch CRC.
  *   2. Check the signature, when TMD_FEAT_VERIFY_SIG is set.
  *   3. Parse metadata TLVs and enforce guardrails; check the base digest.
- *   4. Build the inactive slot: from COPY/ADD records or an old COPY/ADD stream, or by
- *      copying the active slot and writing positional chunks over it.
+ *   4. Build the inactive slot: from COPY/ADD records, or, for positional chunks
+ *      (TMD_FEAT_LEGACY_CHUNKS), by copying the active slot and writing the
+ *      chunks over it.
  *   5. Read the inactive slot back and check the target digest.
  *   6. Flip the active slot to the updated one.
  * Nothing is written to flash before step 4.
@@ -1014,7 +942,18 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
     TMD_LOG("TinyMLDelta: the COPY/ADD format needs TMD_FEAT_COPYADD\n");
     return TMD_STATUS_ERR_UNSUPPORTED;
 #endif
-  } else if (hdr->v != TMD_VERSION) {
+  } else if (hdr->v == TMD_VERSION) {
+    /* Positional chunks, or the old COPY/ADD layout (refused). */
+#if TMD_FEAT_LEGACY_CHUNKS
+    if (hdr->flags & TMD_FLAG_COPYADD) {
+      TMD_LOG("TinyMLDelta: old COPY/ADD patches are no longer supported\n");
+      return TMD_STATUS_ERR_UNSUPPORTED;
+    }
+#else
+    TMD_LOG("TinyMLDelta: positional patch but TMD_FEAT_LEGACY_CHUNKS disabled\n");
+    return TMD_STATUS_ERR_UNSUPPORTED;
+#endif
+  } else {
     TMD_LOG("TinyMLDelta: unsupported patch version %u\n", (unsigned)hdr->v);
     return TMD_STATUS_ERR_HDR;
   }
@@ -1103,29 +1042,20 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
   }
 #endif
 
-  /* Build the inactive slot. COPY/ADD records and old COPY/ADD streams write it from
-   * the start; positional chunk patches copy the active slot and overwrite
-   * parts of it. */
+  /* Build the inactive slot. COPY/ADD records write it from the start;
+   * positional chunks copy the active slot and overwrite parts of it. Formats
+   * this build does not apply were refused with the header. */
   if (TMD_IS_RECORDS(hdr)) {
 #if TMD_FEAT_COPYADD
     st = tmd_apply_records(P, patch, end, hdr, off, slot_src, slot_dst, L->write_block);
 #else
-    return TMD_STATUS_ERR_UNSUPPORTED; /* not reached: refused with the header */
-#endif
-  } else if (hdr->flags & TMD_FLAG_COPYADD) {
-#if TMD_FEAT_COPYADD
-    st = tmd_apply_copyadd(P, patch, patch_len, hdr, off, slot_src, slot_dst,
-                           L->write_block);
-#else
-    TMD_LOG("TinyMLDelta: COPY/ADD patch but TMD_FEAT_COPYADD disabled\n");
-    return TMD_STATUS_ERR_UNSUPPORTED;
+    return TMD_STATUS_ERR_UNSUPPORTED; /* not reached */
 #endif
   } else {
 #if TMD_FEAT_LEGACY_CHUNKS
     st = tmd_apply_chunks(P, patch, patch_len, hdr, off, slot_src, slot_dst);
 #else
-    TMD_LOG("TinyMLDelta: positional chunk patch but TMD_FEAT_LEGACY_CHUNKS disabled\n");
-    return TMD_STATUS_ERR_UNSUPPORTED;
+    return TMD_STATUS_ERR_UNSUPPORTED; /* not reached */
 #endif
   }
   if (st != TMD_STATUS_OK) {
