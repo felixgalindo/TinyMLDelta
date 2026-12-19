@@ -84,6 +84,64 @@ static void test_flash_crc32(void) {
         "flash_crc32 read failure");
 }
 
+/* Records every write so the writer's output can be checked block by block. */
+static uint32_t g_wr_calls, g_wr_unaligned, g_wr_next;
+static bool g_wr_backwards;
+static bool rec_write(uint32_t addr, const void* src, uint32_t len) {
+  g_wr_calls++;
+  if (addr % 8 != 0 || len % 8 != 0) g_wr_unaligned++;
+  if (addr < g_wr_next) g_wr_backwards = true;
+  g_wr_next = addr + len;
+  return mock_write(addr, src, len);
+}
+
+static void test_writer(void) {
+  tmd_ports_t P;
+  memset(&P, 0, sizeof(P));
+  P.flash_write = rec_write;
+  P.flash_read = mock_read;
+  memset(g_flash, 0xFF, sizeof(g_flash));
+  g_wr_calls = g_wr_unaligned = g_wr_next = 0;
+  g_wr_backwards = false;
+
+  uint8_t src[1500];
+  for (uint32_t i = 0; i < sizeof(src); ++i) src[i] = (uint8_t)(i * 13u + 1u);
+  memcpy(g_flash + 6000, src, 100); /* COPY source */
+
+  tmd_writer_t w;
+  w.P = &P;
+  w.addr = 16;
+  w.fill = 0;
+  w.block = 8;
+  bool ok = tmd_writer_put(&w, src, 3) && tmd_writer_put(&w, src + 3, 1497) &&
+            tmd_writer_copy(&w, 6000, 100) && tmd_writer_finish(&w);
+  CHECK(ok, "writer put, copy and finish succeed");
+  /* 1600 bytes: one full 1024-byte buffer, then 576 bytes (already whole blocks). */
+  CHECK(g_wr_calls == 2, "writer writes whole buffers, then the rest");
+  CHECK(g_wr_unaligned == 0, "writer writes only whole, aligned blocks");
+  CHECK(!g_wr_backwards, "writer writes in increasing address order");
+  CHECK(memcmp(g_flash + 16, src, 1500) == 0 && memcmp(g_flash + 1516, src, 100) == 0,
+        "writer output equals its input");
+
+  /* A partial last block is padded with 0xFF. */
+  g_wr_calls = g_wr_unaligned = 0;
+  memset(g_flash, 0x00, 64);
+  w.addr = 0;
+  w.fill = 0;
+  ok = tmd_writer_put(&w, src, 13) && tmd_writer_finish(&w);
+  CHECK(ok && g_wr_calls == 1 && g_wr_unaligned == 0, "writer pads the last block");
+  CHECK(memcmp(g_flash, src, 13) == 0 && g_flash[13] == 0xFF && g_flash[15] == 0xFF &&
+            g_flash[16] == 0x00,
+        "writer pad bytes are 0xFF and stop at the block end");
+
+  /* A failed flash write is reported. */
+  P.flash_write = mock_write;
+  w.addr = sizeof(g_flash); /* past the mock flash: the write fails */
+  w.fill = 0;
+  CHECK(tmd_writer_put(&w, src, 8) && !tmd_writer_finish(&w),
+        "writer reports a write failure");
+}
+
 static void test_rle_decoded_len(void) {
   uint8_t a[] = {3, 'A', 2, 'B'};                 /* AAABB -> 5 */
   CHECK(tmd_rle_decoded_len(a, 4) == 5, "rle_decoded_len basic");
@@ -177,6 +235,7 @@ static void test_verify_sig(void) {
 int main(void) {
   test_range_ok();
   test_flash_crc32();
+  test_writer();
   test_rle_decoded_len();
   test_rle_decode_write();
   test_lz4_literals();

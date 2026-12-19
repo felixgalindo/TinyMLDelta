@@ -46,7 +46,7 @@
 struct tmd_nor_config {
   uint32_t slot_size = 0;     /* bytes per slot; a multiple of sector_size */
   uint32_t sector_size = 4096;
-  uint32_t write_block = 1;   /* bytes; writes must be whole blocks */
+  uint32_t write_block = 1;   /* reported to the core in tmd_layout_t */
   bool lenient = false;       /* AND-program and allow re-programming */
   uint32_t fail_op = 0;       /* 1-based erase/program call that fails; 0 = none */
 };
@@ -117,6 +117,7 @@ static void tmd_nor_setup(const tmd_nor_config& cfg, const uint8_t* base, size_t
   g_nor_layout.slotA.size = cfg.slot_size;
   g_nor_layout.slotB.addr = cfg.slot_size;
   g_nor_layout.slotB.size = cfg.slot_size;
+  g_nor_layout.write_block = cfg.write_block;
 }
 
 static const uint8_t* tmd_nor_slot(uint8_t idx) {

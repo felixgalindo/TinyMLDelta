@@ -180,20 +180,109 @@ static uint32_t tmd_rd_u32(const uint8_t* p) {
 #if TMD_FEAT_COPYADD
 
 /**
+ * @brief Append-only slot writer.
+ *
+ * Collects output in a RAM buffer and hands the port only whole write blocks,
+ * at increasing addresses, into a slot erased beforehand, so each block is
+ * programmed once (roadmap 1.10). The buffer is written out when full; the
+ * last block is padded with 0xFF, the erased value.
+ */
+typedef struct {
+  const tmd_ports_t* P;
+  uint32_t addr;  /**< flash address of buf[0] */
+  uint32_t fill;  /**< bytes held in buf */
+  uint32_t block; /**< write-block size; divides TMD_SCRATCH_SZ */
+  uint8_t buf[TMD_SCRATCH_SZ];
+} tmd_writer_t;
+
+/** @brief Free bytes at buf + fill, writing the buffer out first if it is full. */
+static bool tmd_writer_room(tmd_writer_t* w, uint32_t* room) {
+  if (w->fill == TMD_SCRATCH_SZ) {
+    if (!w->P->flash_write(w->addr, w->buf, TMD_SCRATCH_SZ)) return false;
+    w->addr += TMD_SCRATCH_SZ;
+    w->fill = 0;
+  }
+  *room = TMD_SCRATCH_SZ - w->fill;
+  return true;
+}
+
+/** @brief Append @p len bytes from RAM. */
+static bool tmd_writer_put(tmd_writer_t* w, const uint8_t* src, uint32_t len) {
+  while (len > 0) {
+    uint32_t n = 0;
+    if (!tmd_writer_room(w, &n)) return false;
+    if (n > len) n = len;
+    memcpy(w->buf + w->fill, src, n);
+    w->fill += n;
+    src += n;
+    len -= n;
+  }
+  return true;
+}
+
+/** @brief Append @p len bytes of flash at @p addr, read straight into the buffer. */
+static bool tmd_writer_copy(tmd_writer_t* w, uint32_t addr, uint32_t len) {
+  while (len > 0) {
+    uint32_t n = 0;
+    if (!tmd_writer_room(w, &n)) return false;
+    if (n > len) n = len;
+    if (!w->P->flash_read(addr, w->buf + w->fill, n)) return false;
+    w->fill += n;
+    addr += n;
+    len -= n;
+  }
+  return true;
+}
+
+/** @brief Pad the last block with 0xFF and write out what is buffered. */
+static bool tmd_writer_finish(tmd_writer_t* w) {
+  uint32_t tail = w->fill % w->block;
+  if (tail != 0) {
+    memset(w->buf + w->fill, 0xFF, w->block - tail);
+    w->fill += w->block - tail;
+  }
+  if (w->fill == 0) return true;
+  if (!w->P->flash_write(w->addr, w->buf, w->fill)) return false;
+  w->addr += w->fill;
+  w->fill = 0;
+  return true;
+}
+
+/**
  * @brief Apply a COPY/ADD opcode stream, building the inactive slot from
  *        cursor 0 (no slot pre-copy needed).
  *
- * COPY runs stream from the active slot; ADD runs are RAW literals from the
- * patch. A/B atomicity keeps the active slot valid; on power loss the build
- * simply restarts (no journal in this mode).
+ * Erases the inactive slot, then writes the target through tmd_writer_t: COPY
+ * runs are read from the active slot, ADD runs are RAW literals from the patch.
+ * The active slot is never written; on power loss the build restarts.
+ *
+ * @param write_block The port's write-block size (tmd_layout_t), 0 meaning 1.
  */
 static tmd_status_t tmd_apply_copyadd(const tmd_ports_t* P, const uint8_t* patch,
                                       size_t patch_len, const tmd_hdr_t* hdr, size_t off,
                                       const tmd_slot_t* slot_src,
-                                      const tmd_slot_t* slot_dst) {
-  uint8_t scratch[TMD_SCRATCH_SZ];
+                                      const tmd_slot_t* slot_dst, uint32_t write_block) {
   uint32_t cursor = 0;
   uint8_t has_crc = (hdr->algo == 1);
+  tmd_writer_t w;
+  w.P = P;
+  w.addr = slot_dst->addr;
+  w.fill = 0;
+  w.block = (write_block == 0) ? 1u : write_block;
+
+  /* Whole buffers and the padded last block must stay aligned and in the slot. */
+  if (TMD_SCRATCH_SZ % w.block != 0 || slot_dst->addr % w.block != 0 ||
+      slot_dst->size % w.block != 0) {
+    TMD_LOG(
+        "TinyMLDelta: write_block %lu does not divide the buffer, slot address or size\n",
+        (unsigned long)w.block);
+    return TMD_STATUS_ERR_PARAM;
+  }
+  if (!P->flash_erase(slot_dst->addr, slot_dst->size)) {
+    TMD_LOG("TinyMLDelta: flash_erase failed @0x%08lx size=%lu\n",
+            (unsigned long)slot_dst->addr, (unsigned long)slot_dst->size);
+    return TMD_STATUS_ERR_FLASH;
+  }
 
   for (uint32_t i = 0; i < hdr->chunks_n; ++i) {
     if (patch_len - off < 1) return TMD_STATUS_ERR_HDR;
@@ -207,15 +296,8 @@ static tmd_status_t tmd_apply_copyadd(const tmd_ports_t* P, const uint8_t* patch
       if (!tmd_range_ok(src, len, slot_src->size) ||
           !tmd_range_ok(cursor, len, slot_dst->size))
         return TMD_STATUS_ERR_PARAM;
-      while (len > 0) {
-        uint32_t n = (len > TMD_SCRATCH_SZ) ? TMD_SCRATCH_SZ : len;
-        if (!P->flash_read(slot_src->addr + src, scratch, n)) return TMD_STATUS_ERR_FLASH;
-        if (!P->flash_write(slot_dst->addr + cursor, scratch, n))
-          return TMD_STATUS_ERR_FLASH;
-        src += n;
-        cursor += n;
-        len -= n;
-      }
+      if (!tmd_writer_copy(&w, slot_src->addr + src, len)) return TMD_STATUS_ERR_FLASH;
+      cursor += len;
     } else if (op == TMD_OP_ADD) {
       if (patch_len - off < 5) return TMD_STATUS_ERR_HDR;
       uint8_t enc = patch[off];
@@ -238,8 +320,7 @@ static tmd_status_t tmd_apply_copyadd(const tmd_ports_t* P, const uint8_t* patch
 #endif
       if (enc != 0) return TMD_STATUS_ERR_UNSUPPORTED;  /* ADD payloads are RAW */
       if (!tmd_range_ok(cursor, len, slot_dst->size)) return TMD_STATUS_ERR_PARAM;
-      if (!P->flash_write(slot_dst->addr + cursor, data, len))
-        return TMD_STATUS_ERR_FLASH;
+      if (!tmd_writer_put(&w, data, len)) return TMD_STATUS_ERR_FLASH;
       cursor += len;
     } else {
       return TMD_STATUS_ERR_UNSUPPORTED;
@@ -251,6 +332,7 @@ static tmd_status_t tmd_apply_copyadd(const tmd_ports_t* P, const uint8_t* patch
             (unsigned long)hdr->target_len);
     return TMD_STATUS_ERR_INTERNAL;
   }
+  if (!tmd_writer_finish(&w)) return TMD_STATUS_ERR_FLASH;
   return TMD_STATUS_OK;
 }
 #endif /* TMD_FEAT_COPYADD */
@@ -819,7 +901,8 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
    * chunk patches copy the active slot and overwrite parts of it. */
   if (hdr->flags & TMD_FLAG_COPYADD) {
 #if TMD_FEAT_COPYADD
-    st = tmd_apply_copyadd(P, patch, patch_len, hdr, off, slot_src, slot_dst);
+    st = tmd_apply_copyadd(P, patch, patch_len, hdr, off, slot_src, slot_dst,
+                           L->write_block);
 #else
     TMD_LOG("TinyMLDelta: COPY/ADD patch but TMD_FEAT_COPYADD disabled\n");
     return TMD_STATUS_ERR_UNSUPPORTED;

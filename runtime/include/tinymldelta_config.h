@@ -101,8 +101,10 @@
  *  Flash & Buffer Geometry
  * --------------------------------------------------------------------------
  *
- * TMD_SCRATCH_SZ   — RAM scratch buffer for decoding chunks (RLE/LZ4Tiny).
- * TMD_ALIGN_WRITE  — Ensure writes align to flash driver requirements.
+ * TMD_SCRATCH_SZ   — RAM buffer for decoding chunks (RLE/LZ4Tiny) and for the
+ *                    COPY/ADD slot writer, whose writes it batches. The
+ *                    port's write-block size (tmd_layout_t.write_block) must
+ *                    divide it.
  * TMD_SECTOR_SZ    — Typical MCU flash erase sector size (4 KiB default).
  */
 #ifndef TMD_SCRATCH_SZ
@@ -113,9 +115,6 @@
  * back-references stay in RAM (no flash reads). PatchGen must split to <= this. */
 #ifndef TMD_LZ4_WINDOW
 #define TMD_LZ4_WINDOW 4096
-#endif
-#ifndef TMD_ALIGN_WRITE
-#define TMD_ALIGN_WRITE 4
 #endif
 #ifndef TMD_SECTOR_SZ
 #define TMD_SECTOR_SZ 4096     /* Common value for most MCUs */

@@ -123,8 +123,12 @@ patchgen() { "$PY" "$PATCHGEN" "$@" --algo crc32 >/dev/null; }
 KINDS="identical scattered growth shrink rle large copyadd_basic copyadd_shift"
 if "$PY" -c "import lz4" >/dev/null 2>&1; then KINDS="$KINDS lz4"; fi
 B="$WORK/base.bin" T="$WORK/target.bin" O="$WORK/out.bin"
+WRITE_BLOCKS="1 4 8"
+# An older model left in the inactive slot, as it is for every update after
+# the first. Larger than most cases so stale bytes remain past their end.
+"$PY" -c 'import random, sys; r = random.Random(31); open(sys.argv[1], "wb").write(bytes(r.randrange(256) for _ in range(20000)))' "$WORK/old.bin"
 
-echo "[cases] each case's own patch type on the RAM port, also with CRC32 compiled out; COPY/ADD on the NOR port"
+echo "[cases] own patch type on the RAM port, also with CRC32 compiled out; COPY/ADD on the NOR port"
 for kind in $KINDS; do
   gen "$kind" "$B" "$T"
   case "$kind" in
@@ -138,24 +142,41 @@ for kind in $KINDS; do
   # The patch carries chunk CRCs; a build without CRC32 must skip them.
   check "$kind (ram, crc32 compiled out)" nocheck "$T" "$B" "$WORK/patch.tmd" "$O" "$SLOT"
   patchgen "$B" "$T" "$WORK/ca.tmd" --copy-add
-  check "$kind copy/add (nor)" nor "$T" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
+  for wb in $WRITE_BLOCKS; do
+    check "$kind copy/add (nor, write block $wb)" nor "$T" --write-block "$wb" \
+      "$B" "$WORK/ca.tmd" "$O" "$SLOT"
+  done
+  check "$kind copy/add over an older model (nor, write block 8)" nor "$T" --write-block 8 \
+    --old "$WORK/old.bin" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
 done
 
-echo "[negative] rejected, active slot unchanged"
-# A patch built for baseA must be rejected on a different baseB (base digest).
+# baseA -> targetA -> target2 for the update sequence; baseB has baseA's length
+# but different content.
 "$PY" - "$WORK" <<'PY'
 import sys, random
 W = sys.argv[1]
 def rnd(n, s): r = random.Random(s); return bytes(r.randrange(256) for _ in range(n))
-baseA, baseB = rnd(8000, 21), rnd(8000, 22)      # same length, different content
+baseA, baseB = rnd(8000, 21), rnd(8000, 22)
 target = bytearray(baseA)
 for i in range(100, 300): target[i] ^= 0xAA
+target2 = target[:5000] + rnd(300, 23) + target[5000:]
 open(W + "/baseA.bin", "wb").write(baseA)
 open(W + "/baseB.bin", "wb").write(baseB)
 open(W + "/targetA.bin", "wb").write(bytes(target))
+open(W + "/target2.bin", "wb").write(bytes(target2))
 PY
 patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/patchA.tmd"
 patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/patchA_ca.tmd" --copy-add
+patchgen "$WORK/targetA.bin" "$WORK/target2.bin" "$WORK/patch2_ca.tmd" --copy-add
+
+echo "[sequence] two updates in a row; the second builds into the slot that holds the base"
+for wb in $WRITE_BLOCKS; do
+  check "baseA -> targetA -> target2, copy/add (nor, write block $wb)" nor "$WORK/target2.bin" \
+    --write-block "$wb" --then "$WORK/patch2_ca.tmd" "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+done
+
+echo "[negative] rejected, active slot unchanged"
+# A patch built for baseA must be rejected on a different baseB (base digest).
 check "wrong base (ram)" ram "" --expect INTEGRITY "$WORK/baseB.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 check "wrong base, copy/add (nor)" nor "" --expect INTEGRITY \
   "$WORK/baseB.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
