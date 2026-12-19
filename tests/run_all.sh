@@ -33,7 +33,7 @@ echo "== Python (PatchGen) tests =="
 "$PY" -m pytest "$ROOT/tests/python" -q
 
 echo; echo "== C example self-tests =="
-for ex in capability_envelope io_schema; do
+for ex in capability_envelope io_schema posix; do
   "$MAKE" -C "$ROOT/examples/$ex" clean >/dev/null 2>&1 || true
   if [ -n "$san_ex" ]; then "$MAKE" -C "$ROOT/examples/$ex" CFLAGS="$san_ex" test;
   else "$MAKE" -C "$ROOT/examples/$ex" test; fi

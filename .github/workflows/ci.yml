@@ -49,7 +49,7 @@ jobs:
         run: |
           set -e
           CFLAGS="$SAN_C" tests/c/run_unit_tests.sh
-          for ex in capability_envelope io_schema; do
+          for ex in capability_envelope io_schema posix; do
             make -C examples/$ex CFLAGS="-Wall -Wextra $SAN_C" test
             make -C examples/$ex clean
           done
@@ -70,7 +70,7 @@ jobs:
         run: |
           set -e
           tests/c/run_unit_tests.sh
-          for ex in capability_envelope io_schema; do
+          for ex in capability_envelope io_schema posix; do
             make -C examples/$ex test     # RUNNER wraps the binary
             make -C examples/$ex clean
           done

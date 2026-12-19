@@ -32,7 +32,14 @@ $(TARGET): $(OBJS)
 %.o: %.c
 	$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
+# Self-test: a fresh build, then apply and reverse a patch on a temporary
+# flash image (selftest.sh). Non-zero exit on any failure.
+test:
+	$(MAKE) clean
+	$(MAKE) all
+	./selftest.sh
+
 clean:
 	rm -f $(OBJS) $(TARGET)
 
-.PHONY: all clean
+.PHONY: all clean test

@@ -229,6 +229,16 @@ for op in 1 3; do
     "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
 done
 
+echo "[restart] a build that failed part-way, then the same patch again, as after a reset"
+# Recovery needs no journal: the active slot was never written, so applying the
+# patch again rebuilds the inactive slot from the start (operation 1 is the slot
+# erase; later operations leave a partly built slot).
+for op in 1 3 6; do
+  check "restart after failure at operation $op, copy/add (nor, write block 8)" nor "$WORK/targetA.bin" \
+    --expect FLASH --retry --fail-op "$op" --write-block 8 \
+    "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+done
+
 echo
 echo "$pass passed, $fail failed"
 if [ "$fail" -eq 0 ]; then echo "OK"; else echo "FAIL"; fi

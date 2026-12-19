@@ -10,6 +10,10 @@
  *                    INTEGRITY, GUARDRAIL, FLASH, UNSUPPORTED, SIGNATURE or INTERNAL
  *   --then PATCH     after the first patch succeeds, apply PATCH to its result, so
  *                    the second update builds into the slot that holds the base
+ *   --retry          the first apply must return the --expect status; then apply
+ *                    the same patch again, as after a reset, and it must succeed
+ *                    (with --fail-op, only the Nth call fails, so the retry runs
+ *                    on whatever the failed build left in the inactive slot)
  *   --write-block N  write-block size in bytes (default 1). On the RAM port it
  *                    only sets the write block the layout reports to the core.
  * NOR port build only (-DTMD_TEST_PORT_NOR, see ports/tmd_port_nor.h):
@@ -92,9 +96,9 @@ std::vector<unsigned char> read_file(const char* path) {
 
 int usage(const char* prog) {
   fprintf(stderr,
-          "usage: %s [--expect STATUS] [--then PATCH] [--write-block N] [--old FILE]\n"
-          "          [--lenient] [--fail-op N] <base.bin> <patch.tmd> <out.bin> "
-          "<slot_size>\n",
+          "usage: %s [--expect STATUS] [--then PATCH | --retry] [--write-block N]\n"
+          "          [--old FILE] [--lenient] [--fail-op N] <base.bin> <patch.tmd> "
+          "<out.bin> <slot_size>\n",
           prog);
   return 2;
 }
@@ -151,6 +155,7 @@ int apply_checked(const std::vector<unsigned char>& patch, size_t slot) {
 int main(int argc, char** argv) {
   int expect = TMD_STATUS_OK;
   const char* then_path = nullptr;
+  bool retry = false;
 #ifdef TMD_TEST_PORT_NOR
   tmd_nor_config cfg;
   const char* old_path = nullptr;
@@ -160,6 +165,10 @@ int main(int argc, char** argv) {
   int i = 1;
   for (; i < argc && strncmp(argv[i], "--", 2) == 0; ++i) {
     std::string opt = argv[i];
+    if (opt == "--retry") {
+      retry = true;
+      continue;
+    }
     if (opt == "--lenient") {
 #ifdef TMD_TEST_PORT_NOR
       cfg.lenient = true;
@@ -190,7 +199,7 @@ int main(int argc, char** argv) {
       return usage(argv[0]);
     }
   }
-  if (argc - i != 4) return usage(argv[0]);
+  if (argc - i != 4 || (retry && then_path)) return usage(argv[0]);
 
   std::vector<unsigned char> base = read_file(argv[i]);
   std::vector<unsigned char> patch = read_file(argv[i + 1]);
@@ -223,6 +232,15 @@ int main(int argc, char** argv) {
 #endif
 
   int st = apply_checked(patch, slot);
+  if (retry && st >= 0) {
+    if (st != expect || st == TMD_STATUS_OK) {
+      fprintf(stderr, "first apply returned %s, expected %s before the retry\n",
+              status_name(st), status_name(expect));
+      return 1;
+    }
+    st = apply_checked(patch, slot);
+    expect = TMD_STATUS_OK;
+  }
   if (then_path && st == TMD_STATUS_OK) {
     patch = read_file(then_path);
     st = apply_checked(patch, slot);
