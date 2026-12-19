@@ -76,6 +76,14 @@ and releases will be tagged with a stated wire-format compatibility policy
   marker; `run_all.sh` and the ASan, valgrind and 32-bit CI jobs run it.
 - `docs/porting-guide.md`: what a port must provide, and how to check it with
   the conformance program.
+- `tests/python/test_readme_numbers.py` checks the README's patch-size table
+  against PatchGen on the committed demo models, and its footprint table
+  against `measure_size.sh` with the compiler the README names. CI's size job
+  fails when that compiler version changes, so the table gets measured again.
+- The POSIX demo's models (`examples/modelgen/base.tflite` and
+  `target.tflite`) are committed, so the demo and the README's numbers do not
+  depend on the TensorFlow version. `run_demo.sh --regen-models` makes new
+  ones.
 
 ### Changed
 
@@ -143,9 +151,21 @@ and releases will be tagged with a stated wire-format compatibility policy
 - `TMD_USE_SHA256` and `TMD_USE_CMAC_CRC` are an `#error`. Neither is
   implemented, and a build with one compiled the whole-patch CRC and the
   digests out, so it checked nothing.
+- README claims corrected (roadmap 3.3): the patch-size table now uses the
+  committed models and the COPY/ADD format, and says the change is synthetic; a
+  footprint table; what a patch does not save (flash wear, storage) and the
+  storage it needs; the UNO Q demo applies patches on its Linux side, into
+  RAM; the architecture sketch shows the COPY/ADD apply order; planned work
+  links to the roadmap.
+- `examples/posix/run_demo.sh` uses the committed models and starts each run
+  with slot A active. `setup.sh` installs `tflite` instead of TensorFlow, and
+  `cli/requirements.txt` adds `tflite`, without which PatchGen writes no
+  guardrail metadata.
 
 ### Removed
 
+- `examples/posix/--size` and `examples/posix/active_slot.txt`, generated files
+  that were committed by mistake; `.gitignore` already listed both.
 - `TMD_ALIGN_WRITE`, a config macro nothing used; `tmd_layout_t.write_block`
   replaces it.
 - The per-chunk journal. The core wrote it for every chunk but never resumed
