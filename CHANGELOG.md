@@ -20,6 +20,8 @@ and releases will be tagged with a stated wire-format compatibility policy
 
 ### Changed
 
+- `runtime/`, `tests/`, `cli/` and `bench/` are formatted with clang-format and
+  ruff format, and the lint job and pre-commit check formatting.
 - The core and the C tests build with a strict warning set and `-Werror`, and
   always as C99. clang-tidy checks three feature configurations with the same
   warnings.

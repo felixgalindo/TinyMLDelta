@@ -16,7 +16,7 @@ can be reproduced locally.
 | `c/run_core_tests.sh` | Drives the core byte-exact over identical, scattered, growth, shrink, RLE, >64 KB, COPY/ADD and LZ4 cases, plus a wrong-base rejection |
 | `c/ports/tmd_port_ram.h` | RAM-backed test port. Flash that behaves like RAM cannot catch flash-semantics bugs; a NOR-flash port is planned (roadmap 2.1) |
 | `c/common.sh` | Shared compiler settings and the strict warning set |
-| `lint/run_lint.sh` | ruff, mypy, clang-tidy and cppcheck |
+| `lint/run_lint.sh` | Format check (clang-format, ruff format), ruff, mypy, clang-tidy and cppcheck |
 | `size/measure_size.sh` | Core code size on Cortex-M4 per feature configuration |
 | `run_all.sh` | Every test suite, as CI runs them (except valgrind) |
 
@@ -41,7 +41,7 @@ Then:
 ```bash
 tests/run_all.sh                       # everything
 SAN=1 tests/run_all.sh                 # C tests under ASan + UBSan
-tests/lint/run_lint.sh                 # lint and static analysis
+tests/lint/run_lint.sh                 # format check, lint and static analysis
 tests/size/measure_size.sh             # needs arm-none-eabi-gcc
 python -m pytest tests/python -q --cov --cov-config=tests/.coveragerc
 ```

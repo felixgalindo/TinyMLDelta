@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lint and static analysis, as run by the CI lint job.
+# Format check, lint and static analysis, as run by the CI lint job.
 #
 #   tests/lint/run_lint.sh                  # skips tools that are not installed
 #   REQUIRE_ALL=1 tests/lint/run_lint.sh    # CI: a missing tool is an error
@@ -19,6 +19,7 @@ cd "$ROOT"
 . "$ROOT/tests/c/common.sh"
 
 RUFF="${RUFF:-ruff}"
+CLANG_FORMAT="${CLANG_FORMAT:-clang-format}"
 MYPY="${MYPY:-mypy}"
 CLANG_TIDY="${CLANG_TIDY:-clang-tidy}"
 CPPCHECK="${CPPCHECK:-cppcheck}"
@@ -40,7 +41,27 @@ missing() {
   echo "skipped: $1 not found"
 }
 
-echo "== ruff =="
+# Formatted code: C and C++ in runtime/ and tests/c/, Python in cli/, tests/
+# and bench/. examples/ keep their own style.
+FORMAT_C_FILES="$(git ls-files -- 'runtime/*.[ch]' 'tests/c/*.[ch]' 'tests/c/*.cpp')"
+FORMAT_PY_DIRS="cli tests bench"
+
+echo "== format check (clang-format, ruff format) =="
+if have "$CLANG_FORMAT"; then
+  # The file list holds several paths.
+  # shellcheck disable=SC2086
+  "$CLANG_FORMAT" --dry-run --Werror --style=file $FORMAT_C_FILES
+else
+  missing "$CLANG_FORMAT"
+fi
+if have "$RUFF"; then
+  # shellcheck disable=SC2086
+  "$RUFF" format --check $FORMAT_PY_DIRS
+else
+  missing "$RUFF"
+fi
+
+echo; echo "== ruff =="
 if have "$RUFF"; then "$RUFF" check .; else missing "$RUFF"; fi
 
 echo; echo "== mypy =="

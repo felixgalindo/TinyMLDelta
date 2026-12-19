@@ -26,7 +26,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the quality bar and
 ```bash
 tests/run_all.sh                 # every test suite; honours CC, CXX, MAKE, PY
 SAN=1 tests/run_all.sh           # C tests under ASan and UBSan
-tests/lint/run_lint.sh           # ruff, mypy, clang-tidy, cppcheck
+tests/lint/run_lint.sh           # format check, ruff, mypy, clang-tidy, cppcheck
 tests/size/measure_size.sh       # core size on Cortex-M4 (needs arm-none-eabi-gcc)
 ```
 

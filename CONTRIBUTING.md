@@ -21,9 +21,7 @@ Optional:
 
 - `arm-none-eabi-gcc` for the Cortex-M code-size check.
 - `cppcheck` from your package manager (CI installs it).
-- `pre-commit install` to run ruff, mypy and whitespace checks on every commit.
-  Formatter hooks are added once the existing code has been reformatted (see
-  Formatting below).
+- `pre-commit install` to format and lint the files you change on every commit.
 
 ## Run the checks
 
@@ -31,7 +29,7 @@ Optional:
 |------|---------|
 | All tests (Python, C unit, C integration, example self-tests) | `tests/run_all.sh` |
 | The same under AddressSanitizer and UndefinedBehaviorSanitizer | `SAN=1 tests/run_all.sh` |
-| Lint and static analysis (ruff, mypy, clang-tidy, cppcheck) | `tests/lint/run_lint.sh` |
+| Format check, lint and static analysis (clang-format, ruff, mypy, clang-tidy, cppcheck) | `tests/lint/run_lint.sh` |
 | Core code size on Cortex-M4 | `tests/size/measure_size.sh` |
 
 The scripts honour `CC`, `CXX`, `MAKE` and `PY`, so you can pick tools
@@ -93,9 +91,9 @@ New code should meet the bar now.
 ### Formatting
 
 `.clang-format` and the ruff settings in `pyproject.toml` define the style. The
-existing code is being reformatted in one mechanical change. Until that lands,
-don't reformat code you aren't otherwise changing. After it lands, CI checks
-formatting and `pre-commit` applies it for you.
+lint job fails on unformatted code in `runtime/`, `tests/`, `cli/` and `bench/`;
+run `clang-format -i` and `ruff format` on the files you change, or let
+`pre-commit` do it. `examples/` keep their own style.
 
 ## Submit a change
 
