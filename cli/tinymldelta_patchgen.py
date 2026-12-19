@@ -87,6 +87,15 @@ OP_COPY = 1  # [op u8=1][src_off u32][len u32]                -> copy from activ
 #: chunk payload may not exceed this. Larger diff regions are split.
 MAX_CHUNK_LEN = 0xFFFF  # 65535
 
+#: The COPY/ADD format (docs/wire-format.md): COPY/ADD records with varint
+#: fields, ADD payloads in RAW, RLE or LZ4, and a CRC-32 over the whole patch in
+#: a 4-byte trailer instead of per-record CRCs.
+FORMAT_VERSION = 1
+#: Header flag bit 1, set with FLAG_COPYADD: the body is in this layout.
+FLAG_RECORDS = 0x0002
+#: The header's record count is a u16.
+MAX_RECORDS = 0xFFFF
+
 # Optional LZ4 block encoder (PatchGen side). The device decodes with its tiny
 # LZ4 decoder when TMD_FEAT_LZ4TINY is enabled. Absent -> LZ4 simply unavailable.
 lz4_compress: Optional[Callable[[bytes], bytes]]
@@ -311,6 +320,235 @@ def write_copyadd_patch(
 
 
 # --------------------------------------------------------------------------- #
+#                           The COPY/ADD format                               #
+# --------------------------------------------------------------------------- #
+
+
+def encode_varint(value: int) -> bytes:
+    """Unsigned LEB128, at most 5 bytes; the value must fit in 32 bits."""
+    if not 0 <= value <= 0xFFFFFFFF:
+        raise ValueError(f"varint value out of range: {value}")
+    out = bytearray()
+    while True:
+        low = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(low | 0x80)
+        else:
+            out.append(low)
+            return bytes(out)
+
+
+def decode_varint(buf: bytes, pos: int, end: Optional[int] = None) -> Tuple[int, int]:
+    """Decode the varint at buf[pos]; return (value, position after it).
+
+    Rejects truncated input, encodings longer than 5 bytes, non-minimal
+    encodings (a final 0x00 byte after the first), and values over 32 bits.
+    """
+    if end is None:
+        end = len(buf)
+    value = 0
+    for i in range(5):
+        if pos >= end:
+            raise ValueError("truncated varint")
+        b = buf[pos]
+        pos += 1
+        value |= (b & 0x7F) << (7 * i)
+        if not b & 0x80:
+            if i > 0 and b == 0:
+                raise ValueError("over-long varint")
+            if value > 0xFFFFFFFF:
+                raise ValueError("varint overflows 32 bits")
+            return value, pos
+    raise ValueError("varint longer than 5 bytes")
+
+
+def _encode_add(literal: bytes, use_lz4: bool) -> Tuple[int, bytes]:
+    """Pick the smallest of RAW, RLE and (when enabled) LZ4 for one ADD payload."""
+    enc, data = ENC_RAW, literal
+    rle = rle_encode(literal)
+    if len(rle) < len(data):
+        enc, data = ENC_RLE, rle
+    if use_lz4 and lz4_compress is not None:
+        lz = lz4_compress(literal)
+        if lz is not None and len(lz) < len(data):
+            enc, data = ENC_LZ4, lz
+    return enc, data
+
+
+def build_records(
+    base: bytes,
+    target: bytes,
+    use_lz4: bool = False,
+    lz4_window: int = 4096,
+    min_copy: int = 16,
+) -> List[Tuple[Any, ...]]:
+    """COPY/ADD records: ("COPY", src_off, length) or ("ADD", enc, payload).
+
+    With LZ4 enabled, literals are split so that each ADD decodes to at most
+    `lz4_window` bytes, the device's LZ4 buffer. If the records would not fit
+    the header's u16 count, short COPY runs are folded into the literals
+    (doubling the minimum COPY length) until they do.
+    """
+    if lz4_window < 1:
+        raise ValueError("lz4_window must be at least 1")
+    while True:
+        records: List[Tuple[Any, ...]] = []
+        for op in build_copyadd_ops(base, target, min_copy=min_copy):
+            if op[0] == "COPY":
+                records.append(op)
+                continue
+            literal = op[1]
+            step = lz4_window if use_lz4 else len(literal)
+            for s in range(0, len(literal), step):
+                records.append(("ADD", *_encode_add(literal[s : s + step], use_lz4)))
+        if len(records) <= MAX_RECORDS:
+            return records
+        if min_copy > len(target):
+            raise ValueError("the target needs more than 65,535 records even without COPY")
+        min_copy *= 2
+
+
+def _rle_decoded_len(payload: bytes) -> int:
+    if len(payload) % 2:
+        raise ValueError("malformed RLE payload (odd length)")
+    return sum(payload[i] or 256 for i in range(0, len(payload), 2))
+
+
+def parse_records(buf: bytes, lz4_window: Optional[int] = None) -> List[Tuple[Any, ...]]:
+    """Check a whole COPY/ADD patch and return its records.
+
+    Records come back as ("COPY", None, (src_off, length)) or
+    ("ADD", enc, payload). Checks the trailer CRC first, then the header
+    (algo, flags), then every record: varints, COPY ranges against base_len,
+    ADD encodings and lengths, and that the decoded output is exactly
+    target_len. With `lz4_window`, also that every LZ4 ADD decodes to at most
+    that many bytes. Raises ValueError on any problem.
+    """
+    hs = struct.calcsize(HDR_FMT)
+    if len(buf) < hs + 4:
+        raise ValueError("truncated: shorter than header and trailer")
+    (v, algo, n, base_len, target_len, _bc, _tc, meta_len, flags) = struct.unpack(HDR_FMT, buf[:hs])
+    if v != FORMAT_VERSION or not flags & FLAG_RECORDS:
+        raise ValueError(f"not a COPY/ADD patch (v={v}, flags=0x{flags:04x})")
+    (crc,) = struct.unpack("<I", buf[-4:])
+    if zlib.crc32(buf[:-4]) & 0xFFFFFFFF != crc:
+        raise ValueError("patch CRC mismatch")
+    if algo != ALGO_CRC32:
+        raise ValueError(f"the COPY/ADD format needs algo CRC32, got {algo}")
+    if flags != FLAG_COPYADD | FLAG_RECORDS:
+        raise ValueError(f"unsupported flags 0x{flags:04x}")
+    end = len(buf) - 4
+    pos = hs + meta_len
+    if pos > end:
+        raise ValueError("truncated: metadata runs past the records")
+
+    records: List[Tuple[Any, ...]] = []
+    produced = 0
+    for i in range(n):
+        if pos >= end:
+            raise ValueError(f"truncated: record {i} missing")
+        op = buf[pos]
+        pos += 1
+        if op == OP_COPY:
+            src, pos = decode_varint(buf, pos, end)
+            length, pos = decode_varint(buf, pos, end)
+            if length > base_len or src > base_len - length:
+                raise ValueError(f"COPY record {i} reads past the base")
+            records.append(("COPY", None, (src, length)))
+            produced += length
+        elif op == OP_ADD:
+            if pos >= end:
+                raise ValueError(f"truncated: ADD record {i}")
+            enc = buf[pos]
+            pos += 1
+            length, pos = decode_varint(buf, pos, end)
+            if length > end - pos:
+                raise ValueError(f"truncated: ADD record {i} payload")
+            payload = bytes(buf[pos : pos + length])
+            pos += length
+            if enc == ENC_RAW:
+                produced += length
+            elif enc == ENC_RLE:
+                produced += _rle_decoded_len(payload)
+            elif enc == ENC_LZ4:
+                produced += _lz4_decoded_len(payload, lz4_window)
+            else:
+                raise ValueError(f"unknown ADD encoding {enc} in record {i}")
+            records.append(("ADD", enc, payload))
+        else:
+            raise ValueError(f"unknown op {op} in record {i}")
+    if pos != end:
+        raise ValueError(f"trailing bytes after the records ({end - pos})")
+    if produced != target_len:
+        raise ValueError(f"records produce {produced} bytes, target_len is {target_len}")
+    return records
+
+
+def _lz4_decoded_len(payload: bytes, window: Optional[int]) -> int:
+    try:
+        import lz4.block as lzb
+    except Exception as e:  # pragma: no cover - optional dependency
+        raise ValueError("the lz4 package is needed to check LZ4 records") from e
+    try:
+        out = lzb.decompress(payload, uncompressed_size=window or MAX_CHUNK_LEN)
+    except Exception as e:
+        raise ValueError(f"LZ4 record does not decode within the window: {e}") from e
+    return len(out)
+
+
+def write_records_patch(
+    out_path: str,
+    base: bytes,
+    target: bytes,
+    meta: bytes = b"",
+    use_lz4: bool = False,
+    lz4_window: int = 4096,
+) -> List[Tuple[Any, ...]]:
+    """Write a COPY/ADD patch atomically: built, re-parsed, then renamed into
+    place."""
+    records = build_records(base, target, use_lz4=use_lz4, lz4_window=lz4_window)
+    if len(meta) > 0xFFFF:
+        raise ValueError(f"metadata too large ({len(meta)} bytes); meta_len is u16")
+    base_chk = struct.pack("<I", zlib.crc32(base) & 0xFFFFFFFF) + b"\x00" * 28
+    tgt_chk = struct.pack("<I", zlib.crc32(target) & 0xFFFFFFFF) + b"\x00" * 28
+    body = bytearray(
+        struct.pack(
+            HDR_FMT,
+            FORMAT_VERSION,
+            ALGO_CRC32,
+            len(records),
+            len(base),
+            len(target),
+            base_chk,
+            tgt_chk,
+            len(meta),
+            FLAG_COPYADD | FLAG_RECORDS,
+        )
+    )
+    body += meta
+    for rec in records:
+        if rec[0] == "COPY":
+            body += bytes([OP_COPY]) + encode_varint(rec[1]) + encode_varint(rec[2])
+        else:
+            _, enc, payload = rec
+            body += bytes([OP_ADD, enc]) + encode_varint(len(payload)) + payload
+    body += struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    tmp = out_path + ".tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(body)
+        validate_patch_file(tmp, expected_chunks=len(records), lz4_window=lz4_window)
+        os.replace(tmp, out_path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+    return records
+
+
+# --------------------------------------------------------------------------- #
 #                             Metadata (TLV)                                  #
 # --------------------------------------------------------------------------- #
 
@@ -341,19 +579,29 @@ def tlv(tag: int, payload: bytes) -> bytes:
 # --------------------------------------------------------------------------- #
 
 
-def validate_patch_file(path: str, expected_chunks: int) -> None:
+def validate_patch_file(path: str, expected_chunks: int, lz4_window: Optional[int] = None) -> None:
     """Re-parse a written patch and confirm it is internally consistent.
 
-    Walks the header + chunk records and checks that the declared chunk count
-    matches what is present and that the file is consumed exactly (no short or
-    trailing bytes). Raises ValueError on any inconsistency.
+    Handles every format PatchGen writes: COPY/ADD (see parse_records), old
+    COPY/ADD (see validate_copyadd_file) and positional chunks, for which it
+    walks the chunk records. Checks that the declared record count matches what
+    is present and that the file is consumed exactly (no short or trailing
+    bytes). Raises ValueError on any inconsistency.
     """
     with open(path, "rb") as f:
         buf = f.read()
     hs = struct.calcsize(HDR_FMT)
     if len(buf) < hs:
         raise ValueError("patch shorter than header")
-    (_v, algo, chunks_n, _bl, _tl, _bc, _tc, meta_len, _fl) = struct.unpack(HDR_FMT, buf[:hs])
+    (v, algo, chunks_n, _bl, _tl, _bc, _tc, meta_len, flags) = struct.unpack(HDR_FMT, buf[:hs])
+    if flags & FLAG_RECORDS:
+        parse_records(buf, lz4_window=lz4_window)
+        if chunks_n != expected_chunks:
+            raise ValueError(f"header records={chunks_n} != written {expected_chunks}")
+        return
+    if flags & FLAG_COPYADD:
+        validate_copyadd_file(path, expected_chunks)
+        return
     if chunks_n != expected_chunks:
         raise ValueError(f"header chunks_n={chunks_n} != written {expected_chunks}")
     has_crc = 1 if algo == ALGO_CRC32 else 0
@@ -479,6 +727,14 @@ def main() -> None:
         help="merge diffs closer than this many bytes",
     )
     ap.add_argument(
+        "--format",
+        choices=["positional", "copyadd"],
+        default="positional",
+        help="patch format (default positional). copyadd is COPY/ADD records with varint fields, "
+        "RAW/RLE/LZ4 ADD payloads and a whole-patch CRC; the device core does "
+        "not apply it yet",
+    )
+    ap.add_argument(
         "--copy-add",
         action="store_true",
         help="emit a COPY/ADD opcode stream (structure-aware; handles offset "
@@ -542,7 +798,11 @@ def main() -> None:
     )
 
     args = ap.parse_args()
-    if args.copy_add and args.lz4:
+    if args.format == "copyadd" and args.algo != "crc32":
+        ap.error("--format copyadd needs --algo crc32: its digests and trailer are CRC-32")
+    if args.lz4_window < 1:
+        ap.error("--lz4-window must be at least 1")
+    if args.format == "positional" and args.copy_add and args.lz4:
         ap.error(
             "--lz4 encodes positional chunks; COPY/ADD patches carry RAW ADD "
             "payloads, so it cannot be combined with --copy-add"
@@ -591,7 +851,34 @@ def main() -> None:
     if io_hash and io_hash > 0:
         meta += tlv(TMD_META_IO_HASH, struct.pack("<I", int(io_hash & 0xFFFFFFFF)))
 
-    # 3) COPY/ADD opcode-stream mode (structure-aware) is a separate write path.
+    # 3) The COPY/ADD format: COPY/ADD records, compressed ADD payloads.
+    if args.format == "copyadd":
+        use_lz4 = args.lz4 and lz4_compress is not None
+        if args.lz4 and not use_lz4:
+            print(
+                "[TinyMLDelta] Warning: --lz4 requested but the lz4 package is "
+                "unavailable; ADD payloads use RAW/RLE."
+            )
+        records = write_records_patch(
+            args.out,
+            base,
+            target,
+            meta=bytes(meta),
+            use_lz4=use_lz4,
+            lz4_window=args.lz4_window,
+        )
+        n_copy = sum(1 for r in records if r[0] == "COPY")
+        print(f"TinyMLDelta COPY/ADD patch written: {args.out}")
+        print(
+            f"Records: {len(records)}  (COPY={n_copy}, ADD={len(records) - n_copy})  "
+            f"Meta: {len(meta)} bytes"
+        )
+        debug_print_patch_header(args.out)
+        _print_auto_meta(args, req_arena, tflm_abi, opset, io_hash)
+        return
+
+    # 3b) Old COPY/ADD opcode-stream mode (structure-aware) is a separate write
+    # path.
     if args.copy_add:
         ops = write_copyadd_patch(args.out, base, target, args.algo, meta=bytes(meta))
         n_copy = sum(1 for o in ops if o[0] == "COPY")

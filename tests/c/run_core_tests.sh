@@ -194,6 +194,13 @@ check "copy/add with metadata within limits (nor, write block 8)" nor "$WORK/tar
 check "guardrail, copy/add (nor)" nor "" --expect GUARDRAIL --no-writes \
   "$WORK/baseA.bin" "$WORK/meta_big.tmd" "$O" "$SLOT"
 
+# The COPY/ADD format is written by PatchGen but not applied by this core
+# yet: a patch must be refused for its unknown flag bit, before anything is
+# written.
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/ca.tmd" --format copyadd
+check "COPY/ADD format not applied yet (nor)" nor "" --expect HDR --no-writes \
+  "$WORK/baseA.bin" "$WORK/ca.tmd" "$O" "$SLOT"
+
 # Records whose offset + length wraps past 2^32 (craft_patch.py). Without
 # overflow-safe checks the RAW, RLE and LZ4 chunks land in the active slot.
 for c in raw-wrap:PARAM rle-wrap:PARAM lz4-wrap:PARAM copy-wrap:PARAM add-wrap:HDR; do

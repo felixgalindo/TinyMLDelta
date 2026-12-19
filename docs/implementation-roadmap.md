@@ -61,10 +61,10 @@ Known problems this roadmap fixes:
 | 0.1 | The STM32L4 SensorTile port, the first port tested on real flash, is merged. Its pull-request CI run (2026-10-14) failed before any job started, which GitHub attributes to a workflow file issue; find out why, so pull requests from forks get CI. |
 | 0.2 | Once the port-conformance suite (2.6) exists, ask the port's author to run it, so the port is verified the same way as the others. |
 
-## M1 — Correctness (wire format v2)
+## M1 — Correctness (the COPY/ADD format)
 
-1.2, 1.3, 1.4 and 1.8 change the wire format, so they ship together as format
-version 2. The others can land on their own.
+1.2, 1.3, 1.4 and 1.8 change the wire format, so they ship together as the
+COPY/ADD format. The others can land on their own.
 
 | # | Task | Where | Notes |
 |---|------|-------|-------|
@@ -83,7 +83,7 @@ version 2. The others can land on their own.
 
 Written alongside M1, tests first. The first version of the 2.1 simulator
 found the COPY/ADD faults that 1.1 and 1.10 fixed; positional patches are still
-rejected on it. M1 is done when format-v2 patches pass the simulator and the
+rejected on it. M1 is done when COPY/ADD patches pass the simulator and the
 2.2 matrix.
 
 | # | Task | Notes |
@@ -177,7 +177,7 @@ sees them, and four no longer match the code.
 | Diagram | Action |
 |---------|--------|
 | `patch-apply-flow` | **Redraw after M1.** It shows a target-digest check, journal resume and an op-set subset check that the core does not perform today. |
-| `wire-format` | **Redraw after M1** for format v2 (whole-patch CRC, COPY/ADD records as the default). It also gives the header as 78 B (it is 80 B) and omits LZ4 chunks and the COPY/ADD flag. |
+| `wire-format` | **Redraw after M1** for the COPY/ADD format (whole-patch CRC, COPY/ADD records as the default). It also gives the header as 78 B (it is 80 B) and omits LZ4 chunks and the COPY/ADD flag. |
 | `system-architecture` | **Update after 4.2–4.3** to show the carrier, the patch staging partition and the apply step as separate stages. Replace its unsourced size label ("core ~2 KB · ~1 KB apply RAM") with the 3.4 numbers. |
 | `copy-add-format` | **Update after M1**: it labels positional overwrite "current" and COPY/ADD "proposed". |
 | `capability-envelope`, `io-schema-lifecycle` | Keep; check labels after M4. |

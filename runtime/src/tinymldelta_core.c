@@ -787,8 +787,11 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
   TMD_LOG("TinyMLDelta: meta_len=%u flags=0x%04x\n", (unsigned)hdr->meta_len,
           (unsigned)hdr->flags);
 
-  if (hdr->v != 1) {
-    TMD_LOG("TinyMLDelta: unsupported patch version %u\n", (unsigned)hdr->v);
+  /* Version 1 with flag bit 0 at most: a flag bit this core does not know
+   * (a COPY/ADD-format patch sets bit 1) is refused before any write. */
+  if (hdr->v != 1 || (hdr->flags & ~TMD_FLAG_COPYADD)) {
+    TMD_LOG("TinyMLDelta: unsupported patch version %u or flags 0x%04x\n",
+            (unsigned)hdr->v, (unsigned)hdr->flags);
     return TMD_STATUS_ERR_HDR;
   }
 
