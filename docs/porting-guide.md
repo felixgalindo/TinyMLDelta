@@ -12,7 +12,8 @@ reference, and this guide does not repeat every detail. Ports to start from:
 and `examples/stm32l4_sensortile/` (internal flash, 8-byte write blocks),
 which a contributor ran on a board as first contributed, before later
 changes (its README lists what was tested). Neither device port has been
-through the conformance program yet.
+through the conformance program yet. On Zephyr, use the module in `zephyr/`
+instead of writing a port: see [Zephyr](#zephyr) below.
 
 ## What a port provides
 
@@ -178,3 +179,62 @@ NOR-flash test port, with and without the `crc32` hook, and on the POSIX
 example port, where it also runs the three stages as three processes and
 checks that a lost marker fails stage 2. Then it checks that the program
 catches eight port defects, one at a time.
+
+## Zephyr
+
+`zephyr/` makes this repository a Zephyr module with a ready port, so a
+Zephyr application writes no `tmd_ports()` of its own.
+
+**Add the module.** List this repository in your west manifest, or pass its
+path in `ZEPHYR_EXTRA_MODULES`. Then set `CONFIG_TINYMLDELTA=y`, with
+`CONFIG_FLASH`, `CONFIG_FLASH_MAP` and a settings backend (`CONFIG_SETTINGS`
+with NVS or ZMS). `zephyr/Kconfig` has a `CONFIG_TINYMLDELTA_*` option for each
+build setting above, with the same defaults; `zephyr/CMakeLists.txt` sets the
+macros from them for the whole build, and lists the few it leaves alone.
+
+**Partitions.** The port finds three devicetree fixed partitions by label:
+
+| Label | What it holds |
+|---|---|
+| `tmd_slot_a`, `tmd_slot_b` | The two model slots: the same size, on one flash device, starting and ending on erase-page boundaries |
+| `tmd_staging` | Optional: where a transport writes a patch. It may be on another device, external flash for example |
+
+`zephyr/dts/` has a layout for `native_sim` and one for the nRF52840 DK.
+`tmd_zephyr_init()` reads the write-block size from the flash driver and
+refuses slots it does not divide, or that are not page-aligned.
+
+**The slot marker.** The active slot is a settings record, `tmd/slot`. NVS
+and ZMS write a record's data first and the entry that indexes it last, and
+ignore an entry whose CRC fails, so after a power loss during the flip the
+device reads the old value or the new one, which is what the flip contract
+asks.
+
+**Applying a patch.** Once the transport has written the patch to
+`tmd_staging`, and knows its length:
+
+```c
+#include <zephyr/settings/settings.h>
+#include "tinymldelta_ports.h"
+#include "tinymldelta_zephyr.h"
+
+settings_subsys_init();
+tmd_zephyr_init();                        /* once, at boot */
+tmd_status_t st = tmd_zephyr_apply_staged(patch_len);
+const struct flash_area* model =
+    tmd_zephyr_slot_area(tmd_ports()->get_active_slot());
+```
+
+The patch is read through `tmd_apply()`, `TMD_READ_SZ` bytes at a time, so it
+never sits in RAM. `zephyr/samples/apply_staged/` is a complete application.
+
+**What has run.** CI's `zephyr` job uses Zephyr v4.1.0. On `native_sim`, with
+the flash simulator set to NOR semantics (an erase before each write, no
+second write to a byte), it runs:
+- the suite in `zephyr/tests/apply/`: apply from staging and back, with the
+  marker read back through a fresh `tmd_zephyr_init()` as at the next boot; a
+  wrong base and a corrupt patch refused before any write; a wrong target
+  digest not activated; an apply from memory; and the conformance program
+  through the Zephyr port;
+- the `apply_staged` sample.
+
+It also builds both for the nRF52840 DK. Neither has run on a board yet.

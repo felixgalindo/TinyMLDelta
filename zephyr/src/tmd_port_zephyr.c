@@ -68,9 +68,10 @@ static uint32_t port_crc32(const void* buf, size_t len) {
 static uint8_t port_get_active_slot(void) { return g_active; }
 
 /* settings_save_one() returns once the new record is stored. The settings
- * backends (NVS, ZMS) write each record whole, with a CRC, so after a power
- * loss the next boot reads the old value or the new one; both slots then hold
- * a complete model (the flip contract in tinymldelta_ports.h). */
+ * backends NVS and ZMS write a record's data first and the entry that indexes
+ * it last, and ignore an entry whose CRC fails, so after a power loss the next
+ * boot reads the old value or the new one; both slots then hold a complete
+ * model (the flip contract in tinymldelta_ports.h). */
 static bool port_set_active_slot(uint8_t idx) {
   if (idx > 1u || settings_save_one(TMD_SLOT_KEY, &idx, sizeof(idx)) != 0) return false;
   g_active = idx;

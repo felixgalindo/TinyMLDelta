@@ -9,6 +9,13 @@ and releases will be tagged with a stated wire-format compatibility policy
 
 ### Added
 
+- A Zephyr module (roadmap 4.1), in `zephyr/`: Kconfig options for the core's
+  build settings, a port whose slots are the devicetree partitions
+  `tmd_slot_a` and `tmd_slot_b` and whose active slot is a settings record,
+  and `tmd_zephyr_apply_staged()` for a patch in a `tmd_staging` partition.
+  A ztest suite, which also runs the port conformance program, and the
+  `apply_staged` sample run on `native_sim` in CI's new `zephyr` job and
+  build for the nRF52840 DK. They have not run on a board.
 - Peak stack per build (roadmap 3.4): `tests/size/measure_size.sh` reports the
   deepest call path from `tmd_apply()` or `tmd_apply_patch_from_memory()`,
   summed from gcc's `-fcallgraph-info=su` by `tests/size/stack_usage.py`, in

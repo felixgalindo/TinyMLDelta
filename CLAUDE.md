@@ -16,6 +16,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the quality bar and
 | `cli/` | PatchGen and the TFLite metadata helper. |
 | `tests/python/` | pytest suite; `applier.py` is a pure-Python reference applier used as the oracle. |
 | `tests/c/` | C unit tests, the integration and fault harnesses, and test ports in `tests/c/ports/`. |
+| `zephyr/` | Zephyr module: Kconfig, the port (`src/tmd_port_zephyr.c`), ztest suite, `apply_staged` sample, partition layouts, the fixture generator. Tests run in CI's `zephyr` job only (native_sim needs Linux). |
 | `tests/lint/`, `tests/size/`, `tests/fuzz/`, `tests/conformance/` | Lint and static-analysis script; Cortex-M4 code-size and peak-stack script and budgets; libFuzzer target and seed corpus; port-conformance program. |
 | `examples/` | POSIX demo, ESP32 port, UNO Q demo, envelope and I/O-schema reference code. |
 | `bench/` | Patch-size benchmarks. |

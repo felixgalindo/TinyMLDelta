@@ -187,6 +187,11 @@ What it does not do:
   fuzzes the apply entry point with libFuzzer (`tests/fuzz/`).
 - A port-conformance program that checks a port on its target
   ([docs/porting-guide.md](docs/porting-guide.md))
+- A Zephyr module and port (`zephyr/`): the slots are devicetree partitions,
+  the active slot is a settings record, and a patch applies from a staging
+  partition. CI runs its tests, the conformance program and a sample on
+  `native_sim` (Zephyr v4.1.0) and builds them for the nRF52840 DK; they have
+  not run on a board yet ([porting guide](docs/porting-guide.md#zephyr))
 - Guardrails: PatchGen derives the target's arena estimate, TFLite schema
   version, op-set hash and I/O hash from a `.tflite` file (with the `tflite`
   package), and the core checks them against the firmware before writing
@@ -217,9 +222,9 @@ for the threat model and the recommended industry-standard stack.
 ## On the roadmap
 
 Planned work, in order, is in
-[docs/implementation-roadmap.md](docs/implementation-roadmap.md). Next: a
-Zephyr module, staging patches over BLE and LoRaWAN, patch sizes for real
-fine-tunes, and a reference signature verifier. The ESP32 port in
+[docs/implementation-roadmap.md](docs/implementation-roadmap.md). Next:
+staging patches over BLE and LoRaWAN, patch sizes for real fine-tunes, and a
+reference signature verifier. The ESP32 port in
 [`examples/esp32/`](examples/esp32/) is written against the ESP-IDF API but has
 not been run on a device.
 
@@ -419,6 +424,7 @@ metadata; TensorFlow is for `examples/modelgen/make_models.py`.
 | `examples/stm32l4_sensortile/` | STM32L4 bare-metal port and test firmware |
 | `examples/esp32/` | ESP-IDF port, not yet run on a device |
 | `examples/capability_envelope/`, `examples/io_schema/` | Reference code for two designs in `docs/` |
+| `zephyr/` | Zephyr module: Kconfig, the port, a test suite, the `apply_staged` sample and partition layouts |
 | `tests/` | Test suites, lint, code-size budget, fuzz target and port-conformance program ([tests/README.md](tests/README.md)) |
 | `bench/` | Patch-size benchmarks |
 | `docs/` | Wire format, porting guide, security, roadmap, design notes and diagrams |
@@ -431,7 +437,8 @@ Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 Areas of highest interest:
 - New MCU ports: see [docs/porting-guide.md](docs/porting-guide.md)
-- The Zephyr module (roadmap 4.1) and staging patches over BLE and LoRaWAN (4.3)
+- Running the Zephyr module on boards (4.1), and staging patches over BLE and
+  LoRaWAN (4.3)
 - Patch sizes for real fine-tunes (3.1), and update recipes that keep patches
   small (5.2)
 - A reference signature verifier (4.7)
