@@ -131,9 +131,14 @@ typedef struct __attribute__((packed)) {
  * The TinyMLDelta core recognizes these tags for guardrail enforcement:
  *
  *   TMD_META_REQ_ARENA_BYTES — minimum required tensor arena size
- *   TMD_META_TFLM_ABI        — required ABI/schema version for TFLM kernels
+ *   TMD_META_TFLM_ABI        — TFLite schema version of the target model
  *   TMD_META_OPSET_HASH      — hash of builtin operator usage
  *   TMD_META_IO_HASH         — hash of the model’s tensor shapes + dtypes
+ *
+ * Each must have exactly the value length below and appear at most once, and
+ * the block must end at meta_len; otherwise the core rejects the patch with
+ * TMD_STATUS_ERR_HDR. Other tags are skipped. Firmware can require any tag
+ * from 1 to 31 (TMD_REQUIRE_META in tinymldelta_config.h).
  *
  * Tags >= TMD_META_VENDOR_BEGIN are vendor/user-defined and ignored by core
  * unless a port specifically interprets them.
@@ -148,6 +153,9 @@ enum {
   /** Vendor or platform-specific TLVs begin here. */
   TMD_META_VENDOR_BEGIN = 0x80,
 };
+
+/** Bit for @p tag (1-31) in a tag mask such as TMD_REQUIRE_META. */
+#define TMD_META_BIT(tag) ((uint32_t)1u << (tag))
 
 /* Header `v` value. */
 #define TMD_VERSION 1

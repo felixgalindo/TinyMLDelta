@@ -259,30 +259,158 @@ static void test_lz4_overflow_rejected(void) {
         "lz4 output-overflow rejected");
 }
 
-static void test_guardrails(void) {
+/* ---- metadata ------------------------------------------------------------ */
+
+/* Appends the TLV [tag][len][val] to buf at *n. */
+static void put_tlv(uint8_t* buf, uint16_t* n, uint8_t tag, const uint8_t* val,
+                    uint8_t len) {
+  buf[(*n)++] = tag;
+  buf[(*n)++] = len;
+  if (len) memcpy(buf + *n, val, len);
+  *n = (uint16_t)(*n + len);
+}
+
+static void put_u32(uint8_t* buf, uint16_t* n, uint8_t tag, uint32_t v) {
+  const uint8_t le[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16),
+                         (uint8_t)(v >> 24)};
+  put_tlv(buf, n, tag, le, 4);
+}
+
+static void put_u16(uint8_t* buf, uint16_t* n, uint8_t tag, uint16_t v) {
+  const uint8_t le[2] = {(uint8_t)v, (uint8_t)(v >> 8)};
+  put_tlv(buf, n, tag, le, 2);
+}
+
+static void test_parse_meta(void) {
+  static const uint8_t len_of[5] = {0, 4, 2, 4, 4}; /* value length of tags 1-4 */
+  const uint8_t val[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  uint8_t buf[64];
+  uint16_t n;
   tmd_meta_state_t m;
-  memset(&m, 0, sizeof(m));
-  CHECK(tmd_check_guardrails(&m) == TMD_STATUS_OK, "guard empty accepts");
 
-  memset(&m, 0, sizeof(m));
-  m.req_arena_bytes = TMD_FIRMWARE_ARENA_BYTES + 1;
-  CHECK(tmd_check_guardrails(&m) == TMD_STATUS_ERR_GUARDRAIL, "guard arena over");
-  m.req_arena_bytes = TMD_FIRMWARE_ARENA_BYTES;
-  CHECK(tmd_check_guardrails(&m) == TMD_STATUS_OK, "guard arena at-limit");
+  CHECK(tmd_parse_meta(buf, 0, &m) == TMD_STATUS_OK && m.present == 0, "meta empty");
 
-  memset(&m, 0, sizeof(m));
-  m.tflm_abi = TMD_FIRMWARE_TFLM_ABI + 1;
-  CHECK(tmd_check_guardrails(&m) == TMD_STATUS_ERR_GUARDRAIL, "guard abi over");
+  for (uint8_t tag = 1; tag <= 4; tag++) {
+    const uint8_t len = len_of[tag];
+    n = 0;
+    put_tlv(buf, &n, tag, val, len);
+    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_OK && m.present == TMD_META_BIT(tag),
+          "meta standard tag at its length");
+    n = 0;
+    put_tlv(buf, &n, tag, val, (uint8_t)(len - 1u));
+    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
+          "meta standard tag one byte short");
+    n = 0;
+    put_tlv(buf, &n, tag, val, (uint8_t)(len + 1u));
+    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
+          "meta standard tag one byte long");
+    n = 0;
+    put_tlv(buf, &n, tag, val, 0);
+    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
+          "meta standard tag, empty value");
+    n = 0;
+    put_tlv(buf, &n, tag, val, len);
+    put_tlv(buf, &n, tag, val, len);
+    CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR, "meta standard tag twice");
+  }
 
-  memset(&m, 0, sizeof(m));
-  m.opset_hash = 0xdeadbeefu;                      /* != firmware opset */
-  CHECK(tmd_check_guardrails(&m) == TMD_STATUS_ERR_GUARDRAIL, "guard opset mismatch");
-  m.opset_hash = 0x1234abcdu;                      /* == firmware opset */
-  CHECK(tmd_check_guardrails(&m) == TMD_STATUS_OK, "guard opset match");
+  n = 0;
+  put_u32(buf, &n, TMD_META_REQ_ARENA_BYTES, 0x11223344u);
+  put_u16(buf, &n, TMD_META_TFLM_ABI, 0x0102u);
+  put_u32(buf, &n, TMD_META_OPSET_HASH, 0xa1b2c3d4u);
+  put_u32(buf, &n, TMD_META_IO_HASH, 0x01020304u);
+  CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_OK && m.present == 0x1eu &&
+            m.req_arena_bytes == 0x11223344u && m.tflm_abi == 0x0102u &&
+            m.opset_hash == 0xa1b2c3d4u && m.io_hash == 0x01020304u,
+        "meta all four standard tags, little-endian values");
 
-  memset(&m, 0, sizeof(m));
-  m.io_hash = 0x11111111u;                         /* != firmware io (enforced) */
-  CHECK(tmd_check_guardrails(&m) == TMD_STATUS_ERR_GUARDRAIL, "guard io mismatch");
+  /* Tags the core does not interpret are skipped, at any length and as often
+   * as they appear; tags below 32 are recorded for TMD_REQUIRE_META. */
+  n = 0;
+  put_tlv(buf, &n, 0x05, val, 3);
+  put_tlv(buf, &n, 0x05, val, 1);
+  put_tlv(buf, &n, 0x1f, val, 0);
+  put_tlv(buf, &n, 0x20, val, 2);
+  put_tlv(buf, &n, TMD_META_VENDOR_BEGIN, val, 6);
+  CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_OK &&
+            m.present == (TMD_META_BIT(5) | TMD_META_BIT(31)),
+        "meta unknown and vendor tags skipped, tags below 32 recorded");
+
+  n = 0;
+  put_u16(buf, &n, TMD_META_TFLM_ABI, 3);
+  buf[n++] = 0x05; /* a tag with no length byte */
+  CHECK(tmd_parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
+        "meta ends inside a TLV header");
+
+  n = 0;
+  put_tlv(buf, &n, 0x05, val, 4);
+  CHECK(tmd_parse_meta(buf, (uint16_t)(n - 1u), &m) == TMD_STATUS_ERR_HDR,
+        "meta value runs past meta_len");
+}
+
+static void test_required_meta(void) {
+  /* Every combination of the four standard tags, as required and as present. */
+  int bad = 0;
+  for (uint32_t req = 0; req < 16u; req++) {
+    for (uint32_t have = 0; have < 16u; have++) {
+      const tmd_status_t want = (req & ~have) ? TMD_STATUS_ERR_GUARDRAIL : TMD_STATUS_OK;
+      if (tmd_check_required(have << 1, req << 1) != want) bad++;
+    }
+  }
+  CHECK(bad == 0, "required tags: every combination of the four standard tags");
+  CHECK(tmd_check_required(TMD_META_BIT(5) | TMD_META_BIT(31),
+                           TMD_META_BIT(5) | TMD_META_BIT(31)) == TMD_STATUS_OK,
+        "required tags the core does not interpret, present");
+  CHECK(tmd_check_required(TMD_META_BIT(5), TMD_META_BIT(31)) == TMD_STATUS_ERR_GUARDRAIL,
+        "required tag 31 missing");
+}
+
+/* Parses a patch's metadata holding one standard TLV of value v, then applies
+ * the guardrails. */
+static tmd_status_t guard_one(uint8_t tag, uint32_t v) {
+  uint8_t buf[8];
+  uint16_t n = 0;
+  tmd_meta_state_t m;
+  if (tag == TMD_META_TFLM_ABI) {
+    put_u16(buf, &n, tag, (uint16_t)v);
+  } else {
+    put_u32(buf, &n, tag, v);
+  }
+  if (tmd_parse_meta(buf, n, &m) != TMD_STATUS_OK) return TMD_STATUS_ERR_HDR;
+  return tmd_check_guardrails(&m);
+}
+
+static void test_guardrails(void) {
+  const uint32_t arena = (uint32_t)TMD_FIRMWARE_ARENA_BYTES;
+  const uint32_t abi = (uint32_t)TMD_FIRMWARE_TFLM_ABI;
+  uint8_t none[1];
+  tmd_meta_state_t m;
+  CHECK(tmd_parse_meta(none, 0, &m) == TMD_STATUS_OK &&
+            tmd_check_guardrails(&m) == TMD_STATUS_OK,
+        "guard no metadata, nothing required");
+
+  CHECK(guard_one(TMD_META_REQ_ARENA_BYTES, arena + 1u) == TMD_STATUS_ERR_GUARDRAIL,
+        "guard arena over");
+  CHECK(guard_one(TMD_META_REQ_ARENA_BYTES, arena) == TMD_STATUS_OK,
+        "guard arena at the limit");
+  CHECK(guard_one(TMD_META_REQ_ARENA_BYTES, 0) == TMD_STATUS_OK, "guard arena 0");
+
+  CHECK(guard_one(TMD_META_TFLM_ABI, abi + 1u) == TMD_STATUS_ERR_GUARDRAIL,
+        "guard abi over");
+  CHECK(guard_one(TMD_META_TFLM_ABI, abi) == TMD_STATUS_OK, "guard abi at the limit");
+
+  CHECK(guard_one(TMD_META_OPSET_HASH, 0xdeadbeefu) == TMD_STATUS_ERR_GUARDRAIL,
+        "guard opset mismatch");
+  CHECK(guard_one(TMD_META_OPSET_HASH, 0x1234abcdu) == TMD_STATUS_OK,
+        "guard opset match");
+  CHECK(guard_one(TMD_META_OPSET_HASH, 0) == TMD_STATUS_ERR_GUARDRAIL,
+        "guard opset 0 is compared, not taken as absent");
+
+  CHECK(guard_one(TMD_META_IO_HASH, 0x11111111u) == TMD_STATUS_ERR_GUARDRAIL,
+        "guard io mismatch");
+  CHECK(guard_one(TMD_META_IO_HASH, 0xdeadbeefu) == TMD_STATUS_OK, "guard io match");
+  CHECK(guard_one(TMD_META_IO_HASH, 0) == TMD_STATUS_ERR_GUARDRAIL,
+        "guard io 0 is compared, not taken as absent");
 }
 
 static bool verify_accept(const uint8_t* p, size_t n) {
@@ -320,6 +448,8 @@ int main(void) {
   test_lz4_literals();
   test_lz4_match();
   test_lz4_overflow_rejected();
+  test_parse_meta();
+  test_required_meta();
   test_guardrails();
   test_verify_sig();
   printf("\nC unit tests: %d passed, %d failed\n", g_pass, g_fail);

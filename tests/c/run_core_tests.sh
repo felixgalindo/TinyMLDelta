@@ -32,7 +32,8 @@ INC="-I$ROOT/runtime/include -I$HERE/ports"
 
 # Every binary links the core with LZ4 on. Otherwise nor has the core's default
 # features, as a NOR port builds it (COPY/ADD, positional chunks compiled out);
-# the others add positional chunks, logging, no CRC32, or (rampos) no COPY/ADD.
+# the others add positional chunks, logging, no CRC32, required metadata, or
+# (rampos) no COPY/ADD.
 FEATS="-DTMD_FEAT_LZ4TINY=1"
 build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/core_apply
   local name=$1
@@ -49,12 +50,14 @@ build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/co
 }
 echo "[build] core + harness: NOR-flash port with the default features; RAM port with positional"
 echo "        chunks and logging; NOR-flash port with positional chunks; RAM port with positional"
-echo "        chunks and CRC32 compiled out; RAM port with positional chunks only (no COPY/ADD)"
+echo "        chunks and CRC32 compiled out; RAM port with positional chunks only (no COPY/ADD);"
+echo "        NOR-flash port that requires the REQ_ARENA_BYTES and TFLM_ABI metadata"
 build nor -DTMD_TEST_PORT_NOR
 build ram -DTMD_FEAT_LOG=1 -DTMD_FEAT_LEGACY_CHUNKS=1
 build norlegacy -DTMD_TEST_PORT_NOR -DTMD_FEAT_LEGACY_CHUNKS=1
 build nocheck -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1 -DTMD_FEAT_LEGACY_CHUNKS=1
 build rampos -DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1
+build norreq -DTMD_TEST_PORT_NOR -DTMD_REQUIRE_META=0x06
 
 pass=0
 fail=0
@@ -232,6 +235,17 @@ check "tflite schema version 3, default firmware (nor)" nor "$WORK/targetA.bin" 
   "$WORK/baseA.bin" "$WORK/meta_abi3.tmd" "$O" "$SLOT"
 check "tflite schema version 4, default firmware (nor)" nor "" --expect GUARDRAIL --no-writes \
   "$WORK/baseA.bin" "$WORK/meta_abi4.tmd" "$O" "$SLOT"
+# Firmware that requires tags (TMD_REQUIRE_META 0x06: REQ_ARENA_BYTES and
+# TFLM_ABI) rejects a patch missing either before anything is written.
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/meta_req.tmd" --req-arena 4096 --tflm-abi 3
+check "required metadata present (nor)" norreq "$WORK/targetA.bin" \
+  "$WORK/baseA.bin" "$WORK/meta_req.tmd" "$O" "$SLOT"
+check "required metadata, no metadata (nor)" norreq "" --expect GUARDRAIL --no-writes \
+  "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+check "required metadata, TFLM_ABI missing (nor)" norreq "" --expect GUARDRAIL --no-writes \
+  "$WORK/baseA.bin" "$WORK/meta_ok.tmd" "$O" "$SLOT"
+check "required metadata, REQ_ARENA_BYTES missing (nor)" norreq "" --expect GUARDRAIL \
+  --no-writes "$WORK/baseA.bin" "$WORK/meta_abi3.tmd" "$O" "$SLOT"
 
 # Formats the build does not apply are refused before anything is written.
 "$PY" "$HERE/craft_patch.py" copyadd-old "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
@@ -248,12 +262,13 @@ echo "[malformed] crafted COPY/ADD patches (nor)"
 # Crafted patches (craft_patch.py ca-*). Header, length and whole-patch CRC
 # problems are found before the slot is erased; record problems are found
 # during the build, which leaves the active slot as it was.
-for c in ca-encodings ca-lz4-window; do
+for c in ca-encodings ca-lz4-window ca-meta-unknown; do
   "$PY" "$HERE/craft_patch.py" "$c" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
   check "$c (nor)" nor "$WORK/baseA.bin" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
 done
 for c in ca-patch-crc:INTEGRITY ca-short:HDR ca-reserved-flag:UNSUPPORTED ca-algo:UNSUPPORTED \
-  ca-meta-len:HDR ca-target-too-big:PARAM ca-base-too-big:PARAM; do
+  ca-meta-len:HDR ca-meta-wrong-len:HDR ca-meta-duplicate:HDR ca-meta-truncated:HDR \
+  ca-target-too-big:PARAM ca-base-too-big:PARAM; do
   "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
   check "${c%%:*} (nor)" nor "" --expect "${c#*:}" --no-writes \
     "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"

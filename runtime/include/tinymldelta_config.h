@@ -214,13 +214,31 @@
  * These constants represent *firmware capabilities* baked into the MCU.
  * Patches will be rejected if:
  *
+ *   • A tag in TMD_REQUIRE_META is missing
  *   • Required tensor arena > TMD_FIRMWARE_ARENA_BYTES
  *   • Required ABI > TMD_FIRMWARE_TFLM_ABI
  *   • Opset hash mismatch (if enabled)
  *   • IO hash mismatch (if enabled)
  *
- * These protect devices from incompatible or dangerous model upgrades.
+ * Each value check runs only when the patch carries its tag. These protect
+ * devices from incompatible or dangerous model upgrades.
  */
+
+/* Metadata tags a patch must carry. Bit N stands for tag N (1 to 31): 0x02
+ * REQ_ARENA_BYTES, 0x04 TFLM_ABI, 0x08 OPSET_HASH, 0x10 IO_HASH, 0x1E all
+ * four. A patch without a required tag is rejected with
+ * TMD_STATUS_ERR_GUARDRAIL before anything is written.
+ *
+ * The default, 0, requires none, so a patch without metadata passes every
+ * guardrail. Production firmware should require the tags it checks: 0x06 for
+ * the arena and ABI checks, plus 0x08 with TMD_FIRMWARE_OPSET_HASH and 0x10
+ * with TMD_ENFORCE_IO_HASH. Give a plain number; the preprocessor checks it. */
+#ifndef TMD_REQUIRE_META
+#define TMD_REQUIRE_META 0u
+#endif
+#if ((TMD_REQUIRE_META) & 1u) || ((TMD_REQUIRE_META) > 0xFFFFFFFFu)
+#error "TMD_REQUIRE_META: only bits 1 to 31 stand for tags"
+#endif
 
 #ifndef TMD_FIRMWARE_ARENA_BYTES
 #define TMD_FIRMWARE_ARENA_BYTES (64 * 1024)   /* Example: 64 KiB arena */

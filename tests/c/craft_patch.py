@@ -13,16 +13,21 @@ bad record or header field, named by the case:
                     longer applies the old COPY/ADD layout
 
 The COPY/ADD format cases (`ca-*`) have a correct whole-patch CRC unless the
-case is about the CRC. Two are valid patches whose target is the base:
+case is about the CRC. Three are valid patches whose target is the base:
 
     ca-encodings        ADD records in RAW, RLE and LZ4, then a COPY
     ca-lz4-window       an LZ4 ADD that decodes to exactly 4,096 bytes
+    ca-meta-unknown     metadata with an unknown tag (0x05) and a vendor tag
+                        (0x80), which the core skips
     ca-lz4-over-window  an LZ4 ADD that decodes to 4,097 bytes
     ca-patch-crc        the trailer CRC is wrong
     ca-short            the header alone, with no room for a trailer
     ca-reserved-flag    a reserved flag bit (bit 2) is set
     ca-algo             algo 2 (SHA-256, reserved)
     ca-meta-len         meta_len runs past the trailer
+    ca-meta-wrong-len   a REQ_ARENA_BYTES TLV with a 2-byte value (it is u32)
+    ca-meta-duplicate   TFLM_ABI twice
+    ca-meta-truncated   metadata that ends one byte into a TLV header
     ca-target-too-big   target_len larger than the slot
     ca-base-too-big     base_len larger than the slot, with a COPY past the slot
     ca-varint-overlong  a varint with a redundant 0x00 final byte
@@ -61,6 +66,7 @@ ALGO_CRC32 = 1
 FLAG_COPYADD = 0x0001
 OP_ADD, OP_COPY = 0, 1
 ENC_RAW, ENC_RLE, ENC_LZ4 = 0, 1, 2
+META_REQ_ARENA, META_TFLM_ABI = 0x01, 0x02
 WRAP = 1 << 32
 
 
@@ -159,6 +165,10 @@ def lz4_lengths(lit: int, match_extra: int, literals: bytes) -> bytes:
     return out
 
 
+def tlv(tag: int, value: bytes) -> bytes:
+    return bytes([tag, len(value)]) + value
+
+
 def records_patch(
     base: bytes,
     records: bytes,
@@ -167,12 +177,14 @@ def records_patch(
     base_len: int = -1,
     algo: int = ALGO_CRC32,
     flags: int = FLAG_COPYADD | FLAG_RECORDS,
-    meta_len: int = 0,
+    meta: bytes = b"",
+    meta_len: int = -1,
     bad_target_chk: bool = False,
     target: bytes = b"",
 ) -> bytes:
-    """A COPY/ADD patch from `records`, sealed with the whole-patch CRC. The
-    target digest is that of `target`, or of the base when `target` is empty."""
+    """A COPY/ADD patch from `meta` and `records`, sealed with the whole-patch
+    CRC. meta_len is the length of `meta` unless given. The target digest is
+    that of `target`, or of the base when `target` is empty."""
     target_chk = bytearray(digest(target or base))
     if bad_target_chk:
         target_chk[0] ^= 0x01
@@ -185,10 +197,10 @@ def records_patch(
         len(target or base) if target_len < 0 else target_len,
         digest(base),
         bytes(target_chk),
-        meta_len,
+        len(meta) if meta_len < 0 else meta_len,
         flags,
     )
-    body = hdr + records
+    body = hdr + meta + records
     return body + struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF)
 
 
@@ -219,6 +231,17 @@ def craft_records(case: str, base: bytes, slot: int) -> bytes:
         return records_patch(base, whole, 1, algo=2)
     if case == "ca-meta-len":
         return records_patch(base, whole, 1, meta_len=len(whole) + 1)
+    if case == "ca-meta-unknown":
+        return records_patch(base, whole, 1, meta=tlv(0x05, b"\x01\x02\x03") + tlv(0x80, b"vendor"))
+    if case == "ca-meta-wrong-len":
+        return records_patch(base, whole, 1, meta=tlv(META_REQ_ARENA, b"\x00\x10"))
+    if case == "ca-meta-duplicate":
+        abi = tlv(META_TFLM_ABI, struct.pack("<H", 3))
+        return records_patch(base, whole, 1, meta=abi + abi)
+    if case == "ca-meta-truncated":
+        return records_patch(
+            base, whole, 1, meta=tlv(META_TFLM_ABI, struct.pack("<H", 3)) + b"\x05"
+        )
     if case == "ca-target-too-big":
         return records_patch(base, whole, 1, target_len=slot + 4)
     if case == "ca-base-too-big":

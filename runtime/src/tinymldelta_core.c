@@ -42,10 +42,11 @@ static bool tmd_range_ok(uint32_t off, uint32_t len, uint32_t size) {
  * @brief In-memory view of parsed metadata TLVs.
  */
 typedef struct {
+  uint32_t present; /**< TMD_META_BIT(tag) for each tag below 32 in the patch */
   uint32_t req_arena_bytes;
-  uint16_t tflm_abi;
   uint32_t opset_hash;
   uint32_t io_hash;
+  uint16_t tflm_abi;
 } tmd_meta_state_t;
 
 /**
@@ -196,13 +197,11 @@ static uint32_t tmd_crc32_update(uint32_t crc, const uint8_t* p, size_t n) {
 }
 #endif
 
-#if TMD_FEAT_CRC32
 /** @brief Little-endian uint32 at @p p (any alignment). */
 static uint32_t tmd_rd_u32(const uint8_t* p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
          ((uint32_t)p[3] << 24);
 }
-#endif
 
 #if TMD_FEAT_COPYADD
 
@@ -485,93 +484,131 @@ static tmd_status_t tmd_apply_records(const tmd_ports_t* P, const uint8_t* patch
 #endif /* TMD_FEAT_COPYADD */
 
 /**
- * @brief Parse metadata TLV block from the patch header.
+ * @brief Value length of a metadata tag the core interprets; 0 for any other.
+ */
+static uint8_t tmd_meta_value_len(uint8_t tag) {
+  switch (tag) {
+    case TMD_META_REQ_ARENA_BYTES:
+    case TMD_META_OPSET_HASH:
+    case TMD_META_IO_HASH:
+      return 4u;
+    case TMD_META_TFLM_ABI:
+      return 2u;
+    default:
+      return 0u;
+  }
+}
+
+/**
+ * @brief Parse the metadata TLVs that follow the patch header.
  *
- * Core understands the standard TLVs; vendor TLVs are ignored.
+ * The block must be a whole number of `[tag u8][len u8][value]` entries. A tag
+ * the core interprets (REQ_ARENA_BYTES, TFLM_ABI, OPSET_HASH, IO_HASH) must
+ * have its exact value length and appear at most once. Other tags are
+ * skipped; those below 32 are recorded in @c present, so firmware can require
+ * them (TMD_REQUIRE_META).
  *
- * @param buf       Pointer to TLV blob.
- * @param meta_len  Length of TLV blob in bytes.
- * @param meta      Output: parsed metadata state.
+ * @param buf       The metadata block.
+ * @param meta_len  Its length in bytes.
+ * @param meta      Output: the tags present and the interpreted values.
  *
- * @return TMD_STATUS_OK on success, error status otherwise.
+ * @return TMD_STATUS_OK, or TMD_STATUS_ERR_HDR for a malformed block.
  */
 static tmd_status_t tmd_parse_meta(const uint8_t* buf, uint16_t meta_len,
                                    tmd_meta_state_t* meta) {
+  const size_t end = meta_len;
+  size_t off = 0;
   memset(meta, 0, sizeof(*meta));
-  uint16_t off = 0;
 
   TMD_LOG("TinyMLDelta: parsing meta TLVs (meta_len=%u)\n", (unsigned)meta_len);
 
-  while (off + sizeof(tmd_meta_tlv_t) <= meta_len) {
-    const tmd_meta_tlv_t* tlv = (const tmd_meta_tlv_t*)(buf + off);
-    uint16_t val_off = off + sizeof(tlv->tag) + sizeof(tlv->len);
-    uint16_t avail = (uint16_t)(meta_len - val_off);
-
-    if (tlv->len > avail) {
-      TMD_LOG("TinyMLDelta: TLV length exceed (tag=%u len=%u avail=%u)\n",
-              (unsigned)tlv->tag, (unsigned)tlv->len, (unsigned)avail);
+  while (off < end) {
+    if (end - off < 2u) {
+      TMD_LOG("TinyMLDelta: meta ends inside a TLV header (off=%lu)\n",
+              (unsigned long)off);
       return TMD_STATUS_ERR_HDR;
     }
+    const uint8_t tag = buf[off];
+    const uint8_t len = buf[off + 1u];
+    off += 2u;
+    if (len > end - off) {
+      TMD_LOG("TinyMLDelta: TLV length exceeds meta (tag=%u len=%u avail=%lu)\n",
+              (unsigned)tag, (unsigned)len, (unsigned long)(end - off));
+      return TMD_STATUS_ERR_HDR;
+    }
+    const uint8_t* val = buf + off;
+    off += len;
 
-    const uint8_t* val = buf + val_off;
-    switch (tlv->tag) {
+    const uint8_t want = tmd_meta_value_len(tag);
+    if (want == 0u) {
+      TMD_LOG("TinyMLDelta: meta TLV skipped (tag=%u len=%u)\n", (unsigned)tag,
+              (unsigned)len);
+      if (tag < 32u) meta->present |= TMD_META_BIT(tag);
+      continue;
+    }
+    if (len != want || (meta->present & TMD_META_BIT(tag)) != 0u) {
+      TMD_LOG("TinyMLDelta: meta TLV of wrong length or repeated (tag=%u len=%u)\n",
+              (unsigned)tag, (unsigned)len);
+      return TMD_STATUS_ERR_HDR;
+    }
+    meta->present |= TMD_META_BIT(tag);
+    switch (tag) {
       case TMD_META_REQ_ARENA_BYTES:
-        if (tlv->len == 4) {
-          meta->req_arena_bytes = (uint32_t)val[0] | ((uint32_t)val[1] << 8) |
-                                  ((uint32_t)val[2] << 16) | ((uint32_t)val[3] << 24);
-          TMD_LOG("TinyMLDelta: meta.req_arena_bytes=%lu\n",
-                  (unsigned long)meta->req_arena_bytes);
-        }
+        meta->req_arena_bytes = tmd_rd_u32(val);
         break;
       case TMD_META_TFLM_ABI:
-        if (tlv->len == 2) {
-          meta->tflm_abi = (uint16_t)((uint16_t)val[0] | ((uint16_t)val[1] << 8));
-          TMD_LOG("TinyMLDelta: meta.tflm_abi=%u\n", (unsigned)meta->tflm_abi);
-        }
+        meta->tflm_abi = (uint16_t)((uint16_t)val[0] | ((uint16_t)val[1] << 8));
         break;
       case TMD_META_OPSET_HASH:
-        if (tlv->len == 4) {
-          meta->opset_hash = (uint32_t)val[0] | ((uint32_t)val[1] << 8) |
-                             ((uint32_t)val[2] << 16) | ((uint32_t)val[3] << 24);
-          TMD_LOG("TinyMLDelta: meta.opset_hash=0x%08lx\n",
-                  (unsigned long)meta->opset_hash);
-        }
+        meta->opset_hash = tmd_rd_u32(val);
         break;
-      case TMD_META_IO_HASH:
-        if (tlv->len == 4) {
-          meta->io_hash = (uint32_t)val[0] | ((uint32_t)val[1] << 8) |
-                          ((uint32_t)val[2] << 16) | ((uint32_t)val[3] << 24);
-          TMD_LOG("TinyMLDelta: meta.io_hash=0x%08lx\n", (unsigned long)meta->io_hash);
-        }
-        break;
-      default:
-        /* Vendor / unknown TLVs are ignored by core. */
-        TMD_LOG("TinyMLDelta: meta TLV ignored (tag=%u len=%u)\n", (unsigned)tlv->tag,
-                (unsigned)tlv->len);
+      default: /* TMD_META_IO_HASH, the last tag with a length */
+        meta->io_hash = tmd_rd_u32(val);
         break;
     }
-
-    off = (uint16_t)(val_off + tlv->len);
   }
-
   return TMD_STATUS_OK;
 }
 
 /**
- * @brief Enforce firmware guardrails based on metadata TLVs.
+ * @brief Check that the patch carries every tag the firmware requires.
  *
- * Checks:
- *   - Required arena <= firmware's configured arena.
- *   - Required TFLM ABI <= firmware ABI.
- *   - Optional opset hash match.
- *   - Optional IO hash match (if enabled).
+ * @param present  TMD_META_BIT(tag) for each tag the patch carries.
+ * @param required TMD_META_BIT(tag) for each tag the firmware requires.
+ *
+ * @return TMD_STATUS_OK, or TMD_STATUS_ERR_GUARDRAIL if any is missing.
+ */
+static tmd_status_t tmd_check_required(uint32_t present, uint32_t required) {
+  const uint32_t missing = required & ~present;
+  if (missing != 0u) {
+    TMD_LOG("TinyMLDelta: required metadata missing (tag mask 0x%08lx)\n",
+            (unsigned long)missing);
+    return TMD_STATUS_ERR_GUARDRAIL;
+  }
+  return TMD_STATUS_OK;
+}
+
+/**
+ * @brief Enforce the firmware's guardrails on the patch's metadata.
+ *
+ * Checks, in order:
+ *   - every tag in TMD_REQUIRE_META is present;
+ *   - REQ_ARENA_BYTES is at most TMD_FIRMWARE_ARENA_BYTES;
+ *   - TFLM_ABI is at most TMD_FIRMWARE_TFLM_ABI;
+ *   - OPSET_HASH equals TMD_FIRMWARE_OPSET_HASH, when that is not 0;
+ *   - IO_HASH equals TMD_FIRMWARE_IO_HASH, with TMD_ENFORCE_IO_HASH and when
+ *     that is not 0.
+ * Each value check runs when the patch carries the tag, whatever its value;
+ * a patch without the tag passes it unless the tag is required.
  *
  * @param meta Parsed metadata state.
  *
- * @return TMD_STATUS_OK if all guardrails pass, error otherwise.
+ * @return TMD_STATUS_OK if all guardrails pass, TMD_STATUS_ERR_GUARDRAIL
+ *         otherwise.
  */
 static tmd_status_t tmd_check_guardrails(const tmd_meta_state_t* meta) {
-  TMD_LOG("TinyMLDelta: guardrail check\n");
+  TMD_LOG("TinyMLDelta: guardrail check (tags present 0x%08lx, required 0x%08lx)\n",
+          (unsigned long)meta->present, (unsigned long)(TMD_REQUIRE_META));
   TMD_LOG("TinyMLDelta:  req_arena_bytes=%lu firmware=%lu\n",
           (unsigned long)meta->req_arena_bytes, (unsigned long)TMD_FIRMWARE_ARENA_BYTES);
   TMD_LOG("TinyMLDelta:  tflm_abi=%u firmware=%u\n", (unsigned)meta->tflm_abi,
@@ -583,30 +620,37 @@ static tmd_status_t tmd_check_guardrails(const tmd_meta_state_t* meta) {
           (unsigned long)meta->io_hash, (unsigned long)TMD_FIRMWARE_IO_HASH);
 #endif
 
-  if (meta->req_arena_bytes && meta->req_arena_bytes > TMD_FIRMWARE_ARENA_BYTES) {
+  tmd_status_t st = tmd_check_required(meta->present, (uint32_t)(TMD_REQUIRE_META));
+  if (st != TMD_STATUS_OK) return st;
+
+  if ((meta->present & TMD_META_BIT(TMD_META_REQ_ARENA_BYTES)) != 0u &&
+      meta->req_arena_bytes > TMD_FIRMWARE_ARENA_BYTES) {
     TMD_LOG("TinyMLDelta: arena guardrail fail (%lu > %lu)\n",
             (unsigned long)meta->req_arena_bytes,
             (unsigned long)TMD_FIRMWARE_ARENA_BYTES);
     return TMD_STATUS_ERR_GUARDRAIL;
   }
-  if (meta->tflm_abi && meta->tflm_abi > TMD_FIRMWARE_TFLM_ABI) {
+  if ((meta->present & TMD_META_BIT(TMD_META_TFLM_ABI)) != 0u &&
+      meta->tflm_abi > TMD_FIRMWARE_TFLM_ABI) {
     TMD_LOG("TinyMLDelta: TFLM ABI guardrail fail (%u > %u)\n", (unsigned)meta->tflm_abi,
             (unsigned)TMD_FIRMWARE_TFLM_ABI);
     return TMD_STATUS_ERR_GUARDRAIL;
   }
-  /* With the default firmware hash of 0 the expansion reads "0u && h && h != 0u",
-   * which cppcheck flags as redundant; the check matters when firmware sets a
-   * hash. The guardrails are reworked in roadmap 1.7. */
+  /* With the default firmware hash of 0 the condition starts "0u && ...",
+   * which cppcheck flags as always false; it matters when firmware sets a
+   * hash. */
   if (TMD_FIRMWARE_OPSET_HASH &&
       /* cppcheck-suppress knownConditionTrueFalse */
-      meta->opset_hash && meta->opset_hash != TMD_FIRMWARE_OPSET_HASH) {
+      (meta->present & TMD_META_BIT(TMD_META_OPSET_HASH)) != 0u &&
+      meta->opset_hash != TMD_FIRMWARE_OPSET_HASH) {
     TMD_LOG("TinyMLDelta: opset hash mismatch\n");
     return TMD_STATUS_ERR_GUARDRAIL;
   }
 #if TMD_ENFORCE_IO_HASH
   if (TMD_FIRMWARE_IO_HASH &&
       /* cppcheck-suppress knownConditionTrueFalse ; see the opset check above */
-      meta->io_hash && meta->io_hash != TMD_FIRMWARE_IO_HASH) {
+      (meta->present & TMD_META_BIT(TMD_META_IO_HASH)) != 0u &&
+      meta->io_hash != TMD_FIRMWARE_IO_HASH) {
     TMD_LOG("TinyMLDelta: IO hash mismatch\n");
     return TMD_STATUS_ERR_GUARDRAIL;
   }
