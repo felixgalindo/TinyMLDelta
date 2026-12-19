@@ -24,6 +24,8 @@ Two functions, which the core calls at the start of every apply:
 
 ### Layout (`tmd_layout_t`)
 
+![Flash holds two model slots and the slot marker; RAM holds the patch and a scratch buffer during an apply](diagrams/flash-layout.drawio.svg)
+
 | Field | Rule |
 |---|---|
 | `slotA`, `slotB` | Same size, not overlapping, each starting and ending on a sector boundary (the core erases a whole slot). Each must hold the largest model you will ship. |
@@ -58,6 +60,8 @@ contract, in short:
   marker may have changed before the call failed. The application should then
   call `get_active_slot()` to learn which slot is active, not assume the old
   one.
+
+![An update's lifecycle: checked, built, flipped; on any failure slot A stays active](diagrams/update-lifecycle.drawio.svg)
 
 Ways to meet it: rename a fully written temporary file over the marker
 (POSIX); write a sequence-numbered record to one of two marker sectors and

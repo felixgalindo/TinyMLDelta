@@ -129,6 +129,8 @@ What it does not do:
 - **Update the code that runs the model.** See
   [When to use a patch vs a full firmware update](#when-to-use-a-patch-vs-a-full-firmware-update).
 
+![What an update needs in flash and RAM, and what it erases and writes](docs/diagrams/flash-layout.drawio.svg)
+
 ---
 
 ## Supported today
@@ -242,31 +244,12 @@ without the metadata, before writing anything.
 
 ## Architecture
 
-```
-   PC / CI                          MCU (device)
-   ────────────────────             ──────────────────────────────
-   base.tflite  ──┐
-   target.tflite ─┤
-                  ▼
-           PatchGen (Python)
-           • COPY/ADD records          flash slot A  [active model]
-           • RAW / RLE / LZ4 ADDs      flash slot B  [inactive]
-           • metadata TLVs
-           • CRC-32 over the patch
-                  │
-                  │  OTA (serial / BLE / MQTT / …)
-                  ▼
-           TinyMLDelta Core (C)
-           • check the CRC-32, header and metadata
-           • enforce guardrails
-           • check the base digest (slot A)
-           • erase slot B, build it from the records
-           • check the target digest (slot B)
-           • flip the active slot to B
-                  │
-                  ▼
-                         flash slot B  [new active model]
-```
+![PatchGen makes a patch from two models off the device; on the device the core checks it, builds slot B and flips to it](docs/diagrams/system-architecture.drawio.svg)
+
+The core applies a COPY/ADD patch in this order, and writes nothing until every
+check before the build has passed:
+
+![The apply steps, the status each check returns, and which steps write](docs/diagrams/patch-apply-flow.drawio.svg)
 
 **PatchGen** is stateless and runs off-target (laptop, CI server).
 **TinyMLDelta Core** is platform-agnostic C that lives in your firmware.
@@ -312,6 +295,9 @@ python3 run_demo.py        # train → update → infer
 ## Wire format
 
 PatchGen writes the COPY/ADD format by default, and the device core applies it.
+
+![A COPY/ADD patch: a header, metadata TLVs, COPY and ADD records, and a CRC-32 trailer](docs/diagrams/wire-format.drawio.svg)
+
 [docs/wire-format.md](docs/wire-format.md) specifies it, together with
 positional chunks (`--format positional`, applied only by a core built with
 `TMD_FEAT_LEGACY_CHUNKS=1`).

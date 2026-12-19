@@ -17,6 +17,8 @@ core tells it from the old COPY/ADD layout, which sets bit 0 alone. A core
 rejects a body it does not apply with `TMD_STATUS_ERR_UNSUPPORTED`, before any
 flash write.
 
+![A COPY/ADD patch: a header, metadata TLVs, COPY and ADD records, and a CRC-32 trailer](diagrams/wire-format.drawio.svg)
+
 ## Header
 
 The 80-byte `tmd_hdr_t` from `runtime/include/tinymldelta_internal.h`:

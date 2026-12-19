@@ -25,6 +25,8 @@ this and pay nothing — the runtime stays ~2 KB, dormant, 1 KB-RAM.
 ## The four levers
 
 Each lever widens the envelope along one axis and unlocks a class of update.
+
+![The four provisioning levers and the updates each unlocks](diagrams/capability-envelope.drawio.svg)
 Provision the ones whose update classes you care about; skip the rest.
 
 | Lever | Unlocks | Cost | Where |

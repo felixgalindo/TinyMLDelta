@@ -137,6 +137,8 @@ Classification variant:
 
 ## The app pattern: re-sync on every apply
 
+![The I/O schema travels with the model; the app re-syncs after each apply](diagrams/io-schema-lifecycle.drawio.svg)
+
 On boot **and** after each patch apply (the active slot just flipped):
 
 ```text
