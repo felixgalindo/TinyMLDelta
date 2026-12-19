@@ -45,8 +45,8 @@ build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/co
   # shellcheck disable=SC2086
   $CXX $CXXFLAGS "$WORK/$name/core.o" "$WORK/$name/harness.o" -o "$WORK/$name/core_apply"
 }
-echo "[build] core + harness: RAM port, NOR-flash port, RAM port with CRC32 compiled out"
-build ram
+echo "[build] core + harness: RAM port (logging on), NOR-flash port, RAM port with CRC32 compiled out"
+build ram -DTMD_FEAT_LOG=1
 build nor -DTMD_TEST_PORT_NOR
 build nocheck -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1
 

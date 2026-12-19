@@ -33,9 +33,9 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 # name|defines
-CONFIGS="minimal (logging off)|-DTMD_FEAT_LOG=0
-LZ4 + COPY/ADD (logging off)|-DTMD_FEAT_LOG=0 -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1
-current defaults (logging on)|"
+CONFIGS="defaults (logging off)|
+LZ4 + COPY/ADD|-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1
+logging on|-DTMD_FEAT_LOG=1"
 
 echo "Compiler: $("$CROSS_CC" --version | head -1)"
 echo "Flags: $TARGET_CFLAGS"

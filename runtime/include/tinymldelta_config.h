@@ -133,13 +133,14 @@
  * call them; they are reserved for resuming an apply from staged storage
  * (roadmap 4.2). Leave it 0.
  *
- * Logging is optional; useful for debugging or POSIX simulations.
+ * TMD_FEAT_LOG routes the core's diagnostics to the port's log hook. Off by
+ * default: the log strings are larger than the rest of the core.
  */
 #ifndef TMD_FEAT_JOURNAL
 #define TMD_FEAT_JOURNAL 0
 #endif
 #ifndef TMD_FEAT_LOG
-#define TMD_FEAT_LOG 1
+#define TMD_FEAT_LOG 0
 #endif
 
 /* --------------------------------------------------------------------------
