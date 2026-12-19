@@ -44,6 +44,10 @@ int tmd_zephyr_init(void);
  * tmd_apply() with a source that reads the partition, so the patch is never
  * held in RAM. The transport that staged the patch knows its length.
  *
+ * With CONFIG_TINYMLDELTA_VERIFY_SIG every staged patch is refused
+ * (::TMD_STATUS_ERR_SIGNATURE): the signature check takes the patch in
+ * memory, and tmd_apply() does not hold it there (roadmap 4.7).
+ *
  * @return ::TMD_STATUS_ERR_PARAM without a tmd_staging partition or when
  *         @p patch_len exceeds it; otherwise what tmd_apply() returns.
  */
