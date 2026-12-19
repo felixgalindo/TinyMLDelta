@@ -172,3 +172,14 @@ def test_unreadable_tflite_model_stops_patchgen(tmp_path, monkeypatch):
     assert exc.value.code not in (0, None)
     assert "bad flatbuffer" in str(exc.value.code) and "--no-meta" in str(exc.value.code)
     assert not out.exists()
+
+
+def test_report_marks_explicit_values_as_given():
+    """An explicit value is reported as given even when it equals the derived one."""
+    derived = {"req_arena": 100, "tflm_abi": 3, "opset_hash": 5, "io_hash": 0}
+    values = {"req_arena": 100, "tflm_abi": 3, "opset_hash": 0, "io_hash": 0}
+    lines = pg.describe_metadata(values, {"req_arena", "opset_hash"}, derived, "").splitlines()
+    assert lines[0] == "Metadata (10 bytes):"
+    assert "REQ_ARENA_BYTES" in lines[1] and lines[1].endswith("given")
+    assert "TFLM_ABI" in lines[2] and lines[2].endswith("from the model")
+    assert len(lines) == 3  # OPSET_HASH given as 0 and IO_HASH 0: not written

@@ -59,7 +59,7 @@ import os
 import struct
 import sys
 import zlib
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, Tuple
 
 # The TFLite metadata extractor sits beside this file. Without it, or without
 # the tflite package it needs, PatchGen writes no derived metadata and says so.
@@ -559,16 +559,19 @@ def derive_metadata(
     return {"req_arena": arena, "tflm_abi": abi, "opset_hash": opset, "io_hash": io_hash}
 
 
-def describe_metadata(values: Dict[str, int], derived: Dict[str, int], why_none: str) -> str:
+def describe_metadata(
+    values: Dict[str, int], explicit: AbstractSet[str], derived: Dict[str, int], why_none: str
+) -> str:
     """What encode_metadata(**values) writes, one TLV per line, and where each
-    value came from: derived from the model or given on the command line."""
+    value came from: given on the command line (the names in `explicit`) or
+    derived from the model. `why_none` says why nothing was derived."""
     lines = []
     for name, _tag, label, as_hex in META_FIELDS:
         v = values[name]
         if v <= 0:
             continue
         shown = f"0x{v:08x}" if as_hex else str(v)
-        if name not in derived or derived[name] != v:
+        if name in explicit:
             source = "given"
         elif name == "req_arena":
             source = "estimated from the model; --req-arena sets it"
@@ -1025,6 +1028,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         "io_hash": args.io_hash,
     }
     values = {k: v if v is not None else derived.get(k, 0) for k, v in given.items()}
+    explicit = {k for k, v in given.items() if v is not None}
     meta = encode_metadata(**values)
 
     # 3) The COPY/ADD format: COPY/ADD records, compressed ADD payloads.
@@ -1041,7 +1045,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         n_copy = sum(1 for r in records if r[0] == "COPY")
         print(f"TinyMLDelta COPY/ADD patch written: {args.out}")
         print(f"Records: {len(records)}  (COPY={n_copy}, ADD={len(records) - n_copy})")
-        print(describe_metadata(values, derived, why_none))
+        print(describe_metadata(values, explicit, derived, why_none))
         debug_print_patch_header(args.out)
         return
 
@@ -1066,7 +1070,7 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     print(f"TinyMLDelta patch written: {args.out}")
     print(f"Chunks: {len(chunks)}  Encoded bytes: {sum(len(d) for _, _, d in chunks)}")
-    print(describe_metadata(values, derived, why_none))
+    print(describe_metadata(values, explicit, derived, why_none))
 
     # Debug header dump (so you can see what runtime will parse)
     debug_print_patch_header(args.out)
