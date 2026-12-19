@@ -40,10 +40,6 @@ wheels/
 # -------------------------------
 # ML-Generated Files
 # -------------------------------
-# TFLite models produced by examples/modelgen
-examples/modelgen/base.tflite
-examples/modelgen/target.tflite
-
 # Generated TinyMLDelta patch files
 *.tmd
 

@@ -5,8 +5,13 @@
 # @author Felix Galindo
 # @license Apache-2.0
 #
+# Usage:
+#   ./run_demo.sh                 # the committed examples/modelgen models
+#   ./run_demo.sh --regen-models  # make new ones first (needs TensorFlow)
+#
 # Steps:
-#   1) Generate base.tflite and target.tflite using examples/modelgen/make_models.py
+#   1) With --regen-models, generate base.tflite and target.tflite using
+#      examples/modelgen/make_models.py; otherwise use the committed ones
 #   2) Run CLI patch generator to produce examples/posix/patch.tmd
 #   3) Build POSIX demo (demo_apply)
 #   4) Create a simulated flash.bin with two model slots (A/B)
@@ -15,6 +20,19 @@
 #-----------------------------------------------------------------------------
 
 set -euo pipefail
+
+REGEN_MODELS=false
+for arg in "$@"; do
+  case "$arg" in
+    --regen-models) REGEN_MODELS=true ;;
+    -h|--help)
+      echo "Usage: $0 [--regen-models]"
+      echo "  --regen-models  generate new models with TensorFlow instead of using the"
+      echo "                  committed examples/modelgen/*.tflite"
+      exit 0 ;;
+    *) echo "Unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -37,10 +55,13 @@ echo "[run_demo] POSIX demo dir  = ${POSIX_DIR}"
 #-----------------------------------------------------------------------------
 # Step 1: Generate base.tflite and target.tflite
 #-----------------------------------------------------------------------------
-echo "[run_demo] Step 1: generate base.tflite and target.tflite"
-
-cd "${MODEL_DIR}"
-python3 make_models.py
+if ${REGEN_MODELS} || [ ! -f "${BASE_TFLITE}" ] || [ ! -f "${TARGET_TFLITE}" ]; then
+  echo "[run_demo] Step 1: generate base.tflite and target.tflite"
+  cd "${MODEL_DIR}"
+  python3 make_models.py
+else
+  echo "[run_demo] Step 1: use the committed models (--regen-models makes new ones)"
+fi
 
 #-----------------------------------------------------------------------------
 # Step 2: Generate TinyMLDelta patch (patch.tmd)
@@ -77,6 +98,9 @@ make all
 #-----------------------------------------------------------------------------
 echo "[run_demo] Step 4: create simulated flash image"
 
+# A new flash image starts with slot A active; without the marker file the
+# port reports slot 0.
+rm -f "${POSIX_DIR}/active_slot.txt"
 python3 make_flash.py \
     --flash "${FLASH_BIN}" \
     --base "${BASE_TFLITE}"

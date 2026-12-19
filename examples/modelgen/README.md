@@ -41,3 +41,12 @@ You should see output similar to:
 ```
 
 The generated models live in `examples/modelgen/`.
+
+## The committed models
+
+`base.tflite` and `target.tflite` are committed (67,664 B each), so the POSIX
+demo and the patch sizes in the top-level README do not depend on your
+TensorFlow version. `make_models.py` overwrites them: the noise it adds is not
+seeded and the file size depends on the TensorFlow version, so new models give
+other patch sizes. `tests/python/test_readme_numbers.py` checks the README's
+table against the committed pair.
