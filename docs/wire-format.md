@@ -33,8 +33,30 @@ The 80-byte `tmd_hdr_t` from `runtime/include/tinymldelta_internal.h`:
 | 76 | `meta_len` | u16 | bytes of metadata TLVs after the header |
 | 78 | `flags` | u16 | bit 0: COPY/ADD body; bit 1: in the COPY/ADD format's layout |
 
+## Metadata
+
 The metadata TLVs follow the header: `meta_len` bytes of
-`[tag u8][len u8][value]`. The tags are listed in the README.
+`[tag u8][len u8][value]`.
+
+| Tag | Name | Value |
+|---:|---|---|
+| `0x01` | `REQ_ARENA_BYTES` | u32 |
+| `0x02` | `TFLM_ABI` | u16 |
+| `0x03` | `OPSET_HASH` | u32 |
+| `0x04` | `IO_HASH` | u32 |
+| `0x80`–`0xFF` | vendor | any length |
+
+- The block is a whole number of entries; it may not end inside a TLV.
+- Each tag in the table up to `0x04` has exactly the length shown and appears
+  at most once.
+- Other tags are skipped, at any length and as often as they appear. Tags
+  `0x05` to `0x7F` are reserved for this table.
+- A core built with `TMD_REQUIRE_META` rejects a patch without a tag the mask
+  names (bit N for tag N, tags 1 to 31) with `ERR_GUARDRAIL`.
+
+A core rejects a block that breaks the first two rules with `ERR_HDR`. The
+README describes the guardrail each tag feeds and the firmware setting it is
+compared with.
 
 ## The COPY/ADD format
 
@@ -75,7 +97,7 @@ flash before step 8, and the active slot is never written.
 | 2 | Whole-patch CRC | `ERR_INTEGRITY` |
 | 3 | `algo` is 1 and `flags` is exactly bits 0 and 1 | `ERR_UNSUPPORTED` |
 | 4 | Signature, with `TMD_FEAT_VERIFY_SIG` | `ERR_SIGNATURE` |
-| 5 | `meta_len` within the patch; metadata and guardrails | `ERR_HDR`, `ERR_GUARDRAIL` |
+| 5 | `meta_len` within the patch and the metadata well formed; then the required tags and the guardrails | `ERR_HDR`; `ERR_GUARDRAIL` |
 | 6 | `base_len` and `target_len` within the slot | `ERR_PARAM` |
 | 7 | Base digest of the active slot | `ERR_INTEGRITY` |
 | 8 | Erase the inactive slot, then build it record by record | `ERR_HDR` for a malformed record (truncated, bad varint, unknown op, odd-length RLE, an LZ4 block that is invalid or decodes past `TMD_LZ4_WINDOW`), bytes after the last record, or a cursor short of `target_len`; `ERR_UNSUPPORTED` for an ADD encoding that is unknown or not compiled in; `ERR_PARAM` for a COPY outside `base_len` or a record past `target_len`; `ERR_FLASH` |
@@ -94,7 +116,8 @@ without parsing them) and slot sizes, which belong to the device.
 
 - **ADD encoding:** PatchGen picks the smallest of RAW, RLE and, with `--lz4`, LZ4 for each ADD.
 - **Record count:** it keeps the count within the u16 field by folding short COPY runs into the literals.
-- **Checks before writing:** it re-parses every patch, checking the trailer CRC, the varints, the COPY ranges, the LZ4 window and the decoded length, before the patch replaces the output file.
+- **Checks before writing:** it re-parses every patch, checking the trailer CRC, the metadata, the varints, the COPY ranges, the LZ4 window and the decoded length, before the patch replaces the output file.
+- **Metadata:** it derives the four standard TLVs from a TFLite target when the `tflite` package is installed, unless given `--no-meta`.
 - **Digests:** the COPY/ADD format needs `--algo crc32`, the default.
 
 ## Positional chunks and the old COPY/ADD layout

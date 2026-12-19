@@ -60,7 +60,8 @@ cd ../examples/posix
 
 The `TinyMLDelta:` lines are the core's log, printed only when the demo is
 built with `-DTMD_FEAT_LOG=1` (logging is off by default). This session was
-recorded before the journal was removed and the target digest check added.
+recorded with positional patches, before the journal was removed, the target
+digest check added and PatchGen's metadata made the default.
 
 ```text
 [run_demo] Repo root       = /Users/felix/Projects/TinyMLDelta
@@ -132,8 +133,17 @@ Typical output:
 
 ```text
 TinyMLDelta COPY/ADD patch written: .../examples/posix/patch.tmd
-Records: 3  (COPY=2, ADD=1)  Meta: 0 bytes
+Records: 3  (COPY=2, ADD=1)
+Metadata (22 bytes):
+  REQ_ARENA_BYTES = 49688       estimated from the model; --req-arena sets it
+  TFLM_ABI        = 3           from the model
+  OPSET_HASH      = 0x1f512097  from the model
+  IO_HASH         = 0x613b075e  from the model
 ```
+
+The metadata lets the device check the model against its firmware before
+applying it. Without the `tflite` package, or with `--no-meta`, PatchGen writes
+none and prints why.
 
 Patch size depends on how many bytes changed between base and target.
 

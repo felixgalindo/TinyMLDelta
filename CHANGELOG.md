@@ -44,6 +44,12 @@ and releases will be tagged with a stated wire-format compatibility policy
   `TMD_FEAT_LZ4TINY`) LZ4 ADD payloads into the slot writer. Without
   `TMD_FEAT_COPYADD` a COPY/ADD patch is rejected with
   `TMD_STATUS_ERR_UNSUPPORTED` before any flash write.
+- `TMD_REQUIRE_META`, a mask of the metadata tags a patch must carry (bit N
+  for tag N, 1 to 31; default 0). A patch without a required tag is rejected
+  with `TMD_STATUS_ERR_GUARDRAIL` before anything is written.
+- PatchGen `--no-meta`, which writes no derived metadata, and `--slot-size
+  BYTES`, which refuses a base or target model larger than the device's slot
+  and writes nothing.
 
 ### Changed
 
@@ -87,6 +93,22 @@ and releases will be tagged with a stated wire-format compatibility policy
   one, which is now the default.
 - The core checks `base_len` against the slot size in every build, not only
   where the base digest is checked.
+- PatchGen derives the metadata TLVs from a TFLite target by default, when the
+  `tflite` package is installed, and prints each TLV and where its value came
+  from. For another file type, or without the package, it writes none and says
+  why. `--auto-meta` now fails when it cannot derive them, and an unreadable
+  TFLite file is an error. The models in `examples/modelgen/` gain 22 bytes of
+  metadata.
+- The core rejects metadata with a standard tag of the wrong length or
+  repeated, or that ends inside a TLV, with `TMD_STATUS_ERR_HDR`; it ignored
+  them before. PatchGen's validator and the Python reference applier apply the
+  same rules.
+- Each guardrail runs when the patch carries its tag, whatever the value; an
+  `OPSET_HASH` or `IO_HASH` of 0 was taken as absent. Core code on Cortex-M4
+  with the defaults: 1,480 B, or 1,752 B with LZ4.
+- `TMD_FIRMWARE_TFLM_ABI` defaults to 3, the TFLite schema version PatchGen
+  writes for every current model. It was 1, which rejected them.
+- `tests/requirements.txt` adds `tflite`, and CI's C jobs install it.
 - The LZ4 decode window is one static buffer shared by positional chunks and
   ADD records.
 - The LZ4 decoder bounds each literal and match length as its extension bytes
@@ -128,6 +150,10 @@ and releases will be tagged with a stated wire-format compatibility policy
 - PatchGen dropped the metadata options (`--auto-meta`, `--req-arena`,
   `--tflm-abi`, `--opset-hash`, `--io-hash`) from COPY/ADD patches, so a COPY/ADD
   patch skipped every guardrail on the device.
+- PatchGen's TFLite metadata extractor failed on every model, so `--auto-meta`
+  wrote no metadata and printed "Auto-metadata unavailable". It used the
+  tflite 1.x API, packed the I/O signature's `0xDEADBEEF` separator as a signed
+  int, and called the FlatBuffers accessors without an index.
 - The logging macro's local variable shadowed the functions' own `P`, so log
   arguments named `P` read the macro's copy (same value; no behaviour change).
 - Lint and type findings in the Python code (unused imports and variables, a

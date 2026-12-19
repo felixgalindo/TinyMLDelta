@@ -76,3 +76,7 @@ Enable more via build flags (e.g. in `CMakeLists.txt` `target_compile_definition
 - `TMD_FEAT_VERIFY_SIG=1` — require patch authenticity; provide a `verify_patch`
   in the ports table (mbedTLS Ed25519/ECDSA, a secure element, or SUIT/COSE).
   See [../../docs/security.md](../../docs/security.md).
+- `TMD_REQUIRE_META=0x06` — reject a patch without the arena and TFLite
+  schema version tags, which PatchGen writes for a TFLite model; set
+  `TMD_FIRMWARE_ARENA_BYTES` to the application's tensor arena. The default, 0,
+  requires none, so a patch without metadata skips the guardrails.
