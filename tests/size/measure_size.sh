@@ -7,8 +7,10 @@
 #
 # Every configuration is also built with the strict warning set from
 # tests/c/common.sh and -Werror, so this doubles as a cross-compile check.
-# Sizes are the .text, .data and .bss of tinymldelta_core.o, not of a linked
-# image; a port, libc and the application come on top.
+# Sizes are per section of tinymldelta_core.o, not of a linked image; a port,
+# libc and the application come on top. Code is .text; read-only data
+# (.rodata*, mostly log format strings) is listed separately, since the
+# "text" column of plain `size` adds the two together.
 #
 # License: Apache-2.0
 set -euo pipefail
@@ -38,15 +40,22 @@ current defaults (logging on)|"
 echo "Compiler: $("$CROSS_CC" --version | head -1)"
 echo "Flags: $TARGET_CFLAGS"
 echo
-echo "| Configuration | .text | .data | .bss | Defines |"
-echo "|---------------|------:|------:|-----:|---------|"
+echo "| Configuration | Code (.text) | Read-only data (.rodata) | .data | .bss | Defines |"
+echo "|---------------|-------------:|-------------------------:|------:|-----:|---------|"
 while IFS='|' read -r name defines; do
   # The flag variables hold several words each.
   # shellcheck disable=SC2086
   "$CROSS_CC" $TARGET_CFLAGS $TMD_WARN_CFLAGS $defines -I "$ROOT/runtime/include" \
     -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/core.o"
-  read -r text data bss _ < <("$CROSS_SIZE" "$WORK/core.o" | tail -1)
-  printf '| %s | %s | %s | %s | `%s` |\n' "$name" "$text" "$data" "$bss" "${defines:-(none)}"
+  # Sum each kind of section from `size -A`, which lists them one per line.
+  read -r text rodata data bss < <("$CROSS_SIZE" -A "$WORK/core.o" | awk '
+    $1 ~ /^\.text/   { t += $2 }
+    $1 ~ /^\.rodata/ { r += $2 }
+    $1 ~ /^\.data/   { d += $2 }
+    $1 ~ /^\.bss/    { b += $2 }
+    END { print t + 0, r + 0, d + 0, b + 0 }')
+  printf '| %s | %s | %s | %s | %s | `%s` |\n' \
+    "$name" "$text" "$rodata" "$data" "$bss" "${defines:-(none)}"
 done <<EOF
 $CONFIGS
 EOF
