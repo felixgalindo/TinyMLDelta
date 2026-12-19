@@ -94,13 +94,17 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
 - STM32L4 bare-metal port, tested on a SensorTile (STM32L476JG), in [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md)
 - Edge Impulse SDK integration (external model loading)
 - RAW, RLE, and LZ4 chunk encoding (LZ4 via `--lz4`; device needs `TMD_FEAT_LZ4TINY`)
-- **COPY/ADD structure-aware patches** (`--copy-add`; device needs `TMD_FEAT_COPYADD`)
-  — robust to serialization offset shifts and model growth (architecture updates);
-  built with erase-first, whole-block writes, so they work on NOR flash. A NOR-flash
-  device builds with `TMD_FEAT_LEGACY_CHUNKS=0`, which compiles the positional path
-  out and rejects positional patches before writing anything (1,160 B of code on
-  Cortex-M4, from `tests/size/measure_size.sh`). PatchGen's default stays positional until ADD payloads can be
-  compressed, because raw ADD payloads make compressible updates larger.
+- **COPY/ADD structure-aware patches**: the COPY/ADD format (`--format copyadd`)
+  with RAW, RLE or LZ4 ADD payloads and a whole-patch CRC, or old COPY/ADD
+  (`--copy-add`) with RAW payloads; the device needs `TMD_FEAT_COPYADD`. They
+  are robust to serialization offset shifts and model growth (architecture
+  updates), and built with erase-first, whole-block writes, so they work on NOR
+  flash. A NOR-flash device builds with `TMD_FEAT_LEGACY_CHUNKS=0`, which
+  compiles the positional path out and rejects positional patches before writing
+  anything (1,892 B of code on Cortex-M4, 2,140 B with LZ4;
+  `tests/size/measure_size.sh`). PatchGen still writes positional patches by
+  default; the COPY/ADD format becomes the default in the next step of the
+  roadmap.
 - Base-slot digest verification (`TMD_FEAT_VERIFY_BASE`, default on)
 - Target digest check of the built slot before the flip
 - **Opt-in patch authenticity** (`TMD_FEAT_VERIFY_SIG`) via a pluggable,
@@ -233,11 +237,11 @@ python3 run_demo.py        # train → update → infer
 
 ## Wire format
 
-This section describes positional chunks, which PatchGen writes by default and
-the device core applies. [docs/wire-format.md](docs/wire-format.md) specifies
-every body. The COPY/ADD format has varint COPY/ADD records, compressed ADD
-payloads and a whole-patch CRC; PatchGen writes it with `--format copyadd`, and
-the device core does not apply it yet.
+This section describes positional chunks, which PatchGen writes by default.
+[docs/wire-format.md](docs/wire-format.md) specifies every body. The COPY/ADD
+format has varint COPY/ADD records, compressed ADD payloads and a whole-patch
+CRC; PatchGen writes it with `--format copyadd`, and the device core applies it
+when built with `TMD_FEAT_COPYADD=1`.
 
 ### Patch header (`tmd_hdr_t`, packed, little-endian)
 

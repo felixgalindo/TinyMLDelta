@@ -11,11 +11,11 @@ can be reproduced locally.
 | `python/` | pytest for PatchGen: diff/RLE/chunk-splitting units, atomic write, **LZ4**, **COPY/ADD** and **ONNX** round-trips (patch, apply, compare with target) |
 | `python/test_format_copyadd.py` | The COPY/ADD format: varint encoding and malformed varints, round-trips with and without LZ4, each ADD encoding, LZ4 records within the window, the u16 record limit, size against positional chunks, and the validator and reference applier rejecting a bad CRC, header field, record or trailing bytes |
 | `python/applier.py` | Pure-Python reference applier used as the oracle: positional (RAW, RLE, LZ4), old COPY/ADD and COPY/ADD, with base and target digest checks and the whole-patch CRC |
-| `c/unit_tests.c` | Per-function C unit tests; reaches the core's `static` helpers by including the core source: range check, flash CRC, the COPY/ADD block writer, RLE length and streaming decode, LZ4 block decode, guardrails, signature hook |
+| `c/unit_tests.c` | Per-function C unit tests; reaches the core's `static` helpers by including the core source: range check, flash and memory CRC, the COPY/ADD block writer and its RLE fill, record varints, RLE length and streaming decode, LZ4 block decode, guardrails, signature hook |
 | `c/run_unit_tests.sh` | Builds and runs the unit tests |
 | `c/core_apply_harness.cpp` | Applies one patch, or two in a row (`--then`), through the real C core on a test port. Checks the expected status (`--expect`), that the source slot is never written, and that the active slot moves only on success; NOR options set the write block, an older model in the inactive slot, lenient programming and a failing flash operation |
-| `c/run_core_tests.sh` | Drives the core byte-exact over identical, scattered, growth, shrink, RLE, >64 KB, COPY/ADD and LZ4 cases: each case's own patch type on the RAM port (also with CRC32 compiled out), and its COPY/ADD patch on the NOR port, built as a NOR port should be (positional chunks compiled out), at write blocks 1, 4 and 8 and over an older model. Then two updates in a row, restarts after a flash failure part-way through a build, COPY/ADD patches with metadata, and rejections: wrong base, guardrail, wrong target digest, oversized target, wrapping record ranges, COPY/ADD records that run past the slot end, a write block that does not divide the slot, positional patches on NOR with and without the positional path, a COPY/ADD patch (not applied by the core yet), flash failures. `--no-writes` checks that a rejection came before any erase or program |
-| `c/craft_patch.py` | Writes otherwise valid patches with one bad record or header field, for the rejection cases |
+| `c/run_core_tests.sh` | Drives the core byte-exact over identical, scattered, growth, shrink, RLE, >64 KB, COPY/ADD and LZ4 cases: each case's own patch type on the RAM port (also with CRC32 compiled out); its old COPY/ADD and COPY/ADD patches on the NOR port, built as a NOR port should be (positional chunks compiled out), at write blocks 1, 4 and 8 and over an older model; and its COPY/ADD patch on the RAM port. Then two updates in a row, restarts after a flash failure part-way through a build, patches with metadata, and rejections: wrong base, guardrail, wrong target digest, oversized target, wrapping record ranges, COPY/ADD records that run past the slot end, a write block that does not divide the slot, positional patches on NOR with and without the positional path, flash failures, and for COPY/ADD patches a bad whole-patch CRC, reserved flags and algo, malformed varints and records, trailing bytes, LZ4 past the window, and a cursor short of or past `target_len`. `--no-writes` checks that a rejection came before any erase or program |
+| `c/craft_patch.py` | Writes otherwise valid patches with one bad record or header field, for the rejection cases, and two valid COPY/ADD patches that use every ADD encoding and a full LZ4 window |
 | `c/ports/tmd_port_nor.h` | NOR-flash simulator port: sector erase, whole write blocks, each block programmed once between erases (or AND-programmed in lenient mode); counts erases and programs per sector; fault injection |
 | `c/ports/tmd_port_ram.h` | RAM-backed test port, for positional patches, which rewrite bytes in place |
 | `c/common.sh` | Shared compiler settings and the strict warning set |
@@ -29,7 +29,7 @@ exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
 POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
-Current counts: 76 pytest, 34 C unit checks, 84 C integration cases, 3 example
+Current counts: 76 pytest, 53 C unit checks, 171 C integration cases, 3 example
 self-tests.
 
 ## Run locally

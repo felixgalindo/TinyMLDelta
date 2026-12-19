@@ -6,9 +6,9 @@ how its body is laid out:
 
 | Body | `flags` | Written by PatchGen | Applied by the device core | Applied by the Python reference applier |
 |---|---|---|---|---|
-| Positional chunks | `0x0000` | default | yes | yes |
-| Old COPY/ADD | `0x0001` | `--copy-add` | yes | yes |
-| COPY/ADD format | `0x0003` | `--format copyadd` | not yet (rejected for its unknown flag bit, before any flash write) | yes |
+| Positional chunks | `0x0000` | default | with `TMD_FEAT_LEGACY_CHUNKS=1` (default) | yes |
+| Old COPY/ADD | `0x0001` | `--copy-add` | with `TMD_FEAT_COPYADD=1` | yes |
+| COPY/ADD format | `0x0003` | `--format copyadd` | with `TMD_FEAT_COPYADD=1`; otherwise rejected with `TMD_STATUS_ERR_UNSUPPORTED` before any flash write | yes |
 
 The COPY/ADD format is meant to replace the other two as the default. It keeps
 their header and metadata TLVs. Its body is always a sequential COPY/ADD build,
@@ -70,8 +70,9 @@ trailer := u32 CRC-32 (zlib) of every byte before it
   byte, a sixth byte, or a value over 32 bits is rejected.
 - **ADD encodings.** `enc` 0 RAW, 1 RLE, 2 LZ4. An LZ4 payload is one raw
   block whose decoded size is at most the device's `TMD_LZ4_WINDOW` (4,096
-  bytes by default); PatchGen splits literals to fit `--lz4-window`. RLE
-  payloads stream and have no size limit.
+  bytes by default); PatchGen splits literals to fit `--lz4-window`. An RLE
+  payload is pairs of `[count][byte]`, count 0 meaning 256, so its length is
+  even; it streams and has no size limit.
 - **Build.** A cursor starts at 0 in the erased inactive slot. COPY must read
   within `base_len`; every record appends; no record may move the cursor past
   `target_len`, and after the last record the cursor must equal `target_len`.
@@ -80,19 +81,29 @@ trailer := u32 CRC-32 (zlib) of every byte before it
 
 ### Apply order
 
-The device core will check a COPY/ADD patch in this order. The Python reference
-applier (`tests/python/applier.py`) follows it now, except for the signature,
-the metadata (it skips the TLVs without parsing them) and slot sizes, which
-belong to the device.
+The device core checks a COPY/ADD patch in this order. Nothing is written to
+flash before step 8, and the active slot is never written.
 
-1. Header sanity: version, lengths, minimum patch length.
-2. The whole-patch CRC. Nothing is written to flash before it passes.
-3. The signature, when the firmware requires one.
-4. Metadata and guardrails.
-5. The base digest of the active slot.
-6. Erase the inactive slot, then build it record by record.
-7. Read the inactive slot back and compare its digest with `target_chk`.
-8. Flip the active slot.
+| Step | Check | Status on failure |
+|---:|---|---|
+| 1 | Version, and room for the header and trailer | `ERR_HDR` (an unknown version or a short patch), `ERR_UNSUPPORTED` (a COPY/ADD-format patch in a core built without `TMD_FEAT_COPYADD`) |
+| 2 | Whole-patch CRC | `ERR_INTEGRITY` |
+| 3 | `algo` is 1 and `flags` is exactly bits 0 and 1 | `ERR_UNSUPPORTED` |
+| 4 | Signature, with `TMD_FEAT_VERIFY_SIG` | `ERR_SIGNATURE` |
+| 5 | `meta_len` within the patch; metadata and guardrails | `ERR_HDR`, `ERR_GUARDRAIL` |
+| 6 | `base_len` and `target_len` within the slot | `ERR_PARAM` |
+| 7 | Base digest of the active slot | `ERR_INTEGRITY` |
+| 8 | Erase the inactive slot, then build it record by record | `ERR_HDR` for a malformed record (truncated, bad varint, unknown op, odd-length RLE, an LZ4 block that is invalid or decodes past `TMD_LZ4_WINDOW`), bytes after the last record, or a cursor short of `target_len`; `ERR_UNSUPPORTED` for an ADD encoding that is unknown or not compiled in; `ERR_PARAM` for a COPY outside `base_len` or a record past `target_len`; `ERR_FLASH` |
+| 9 | Read the inactive slot back and compare its digest with `target_chk` | `ERR_INTEGRITY` |
+| 10 | Flip the active slot | `ERR_FLASH` |
+
+Statuses are `TMD_STATUS_*`. The slot marker changes only at step 10. A core
+built without CRC32 (`TMD_NO_CHECK`, for testing) skips the whole-patch CRC and
+both digests.
+
+The Python reference applier (`tests/python/applier.py`) checks the patch in
+the same order, leaving out the signature, the metadata (it skips the TLVs
+without parsing them) and slot sizes, which belong to the device.
 
 ### PatchGen
 

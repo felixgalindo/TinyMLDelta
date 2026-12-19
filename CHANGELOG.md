@@ -40,9 +40,15 @@ and releases will be tagged with a stated wire-format compatibility policy
   applier, specified in `docs/wire-format.md`: COPY/ADD records with varint
   fields, ADD payloads in RAW, RLE or LZ4 (whichever is smallest), and one
   CRC-32 over the whole patch instead of a CRC per record. PatchGen keeps the
-  record count within u16 and re-parses each patch before writing it. The device
-  core does not apply COPY/ADD yet and rejects it as an unknown version, before
-  any flash write.
+  record count within u16 and re-parses each patch before writing it.
+- The device core applies COPY/ADD patches when built with
+  `TMD_FEAT_COPYADD=1`. It checks the length, the whole-patch CRC, `algo` and
+  `flags` before anything else, then builds the inactive slot record by record,
+  decoding RLE and (with `TMD_FEAT_LZ4TINY`) LZ4 ADD payloads into the slot
+  writer. Code on Cortex-M4 for a NOR-flash build: 1,892 B, or 2,140 B with
+  LZ4 (`tests/size/measure_size.sh`, which adds that configuration). Without
+  `TMD_FEAT_COPYADD` a COPY/ADD patch is rejected with
+  `TMD_STATUS_ERR_UNSUPPORTED` before any flash write.
 
 ### Changed
 
@@ -80,6 +86,10 @@ and releases will be tagged with a stated wire-format compatibility policy
   configuration.
 - The Python reference applier rejects an old COPY/ADD ADD payload that is not
   RAW, as the core does.
+- The core checks `base_len` against the slot size in every build, not only
+  where the base digest is checked.
+- The LZ4 decode window is one static buffer shared by positional chunks and
+  ADD records.
 
 ### Removed
 
