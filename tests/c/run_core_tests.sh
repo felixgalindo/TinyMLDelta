@@ -29,7 +29,8 @@ fi
 
 INC="-I$ROOT/runtime/include -I$HERE/ports"
 
-# Every binary links the core with the same features; they differ in the port.
+# Every binary links the core with the same features; they differ in the port
+# and, for nocheck, in having CRC32 compiled out.
 FEATS="-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1"
 build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/core_apply
   local name=$1
@@ -44,9 +45,10 @@ build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/co
   # shellcheck disable=SC2086
   $CXX $CXXFLAGS "$WORK/$name/core.o" "$WORK/$name/harness.o" -o "$WORK/$name/core_apply"
 }
-echo "[build] core + harness: RAM port, NOR-flash port"
+echo "[build] core + harness: RAM port, NOR-flash port, RAM port with CRC32 compiled out"
 build ram
 build nor -DTMD_TEST_PORT_NOR
+build nocheck -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1
 
 pass=0
 fail=0
@@ -58,13 +60,19 @@ check() {
   local label=$1 bin=$2 want=$3
   shift 3
   rm -f "$WORK/out.bin"
-  if ${RUNNER:-} "$WORK/$bin/core_apply" "$@" 2>"$WORK/stderr.log" &&
-    { [ -z "$want" ] || cmp -s "$WORK/out.bin" "$want"; }; then
+  local why=""
+  if ! ${RUNNER:-} "$WORK/$bin/core_apply" "$@" 2>"$WORK/stderr.log"; then
+    why="$({ grep -v '^\[TMD\]' "$WORK/stderr.log" || true; } | tail -n 5)"
+    [ -n "$why" ] || why="harness failed; see the core log"
+  elif [ -n "$want" ] && ! cmp -s "$WORK/out.bin" "$want"; then
+    why="output differs from the expected target"
+  fi
+  if [ -z "$why" ]; then
     echo "  [PASS] $label"
     pass=$((pass + 1))
   else
     echo "  [FAIL] $label"
-    grep -v '^\[TMD\]' "$WORK/stderr.log" | tail -n 5 | sed 's/^/         /'
+    echo "$why" | sed 's/^/         /'
     fail=$((fail + 1))
   fi
 }
@@ -116,7 +124,7 @@ KINDS="identical scattered growth shrink rle large copyadd_basic copyadd_shift"
 if "$PY" -c "import lz4" >/dev/null 2>&1; then KINDS="$KINDS lz4"; fi
 B="$WORK/base.bin" T="$WORK/target.bin" O="$WORK/out.bin"
 
-echo "[cases] each case's own patch type on the RAM port; COPY/ADD on the NOR port"
+echo "[cases] each case's own patch type on the RAM port, also with CRC32 compiled out; COPY/ADD on the NOR port"
 for kind in $KINDS; do
   gen "$kind" "$B" "$T"
   case "$kind" in
@@ -127,6 +135,8 @@ for kind in $KINDS; do
   # shellcheck disable=SC2086
   patchgen "$B" "$T" "$WORK/patch.tmd" $EXTRA
   check "$kind (ram)" ram "$T" "$B" "$WORK/patch.tmd" "$O" "$SLOT"
+  # The patch carries chunk CRCs; a build without CRC32 must skip them.
+  check "$kind (ram, crc32 compiled out)" nocheck "$T" "$B" "$WORK/patch.tmd" "$O" "$SLOT"
   patchgen "$B" "$T" "$WORK/ca.tmd" --copy-add
   check "$kind copy/add (nor)" nor "$T" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
 done

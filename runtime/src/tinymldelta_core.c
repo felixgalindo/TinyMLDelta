@@ -648,7 +648,8 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
             (unsigned long)idx, (unsigned long)ch->off, (unsigned)ch->len,
             (unsigned)ch->enc, (unsigned)ch->has_crc);
 
-#if TMD_FEAT_CRC32
+    /* The CRC field is part of the record whatever the build: a build without
+     * CRC32 skips it rather than reading it as payload. */
     uint32_t crc_val = 0;
     if (ch->has_crc) {
       if (patch_len - off < 4) {
@@ -663,7 +664,6 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
       TMD_LOG("TinyMLDelta:  chunk[%lu] file_crc=0x%08lx\n", (unsigned long)idx,
               (unsigned long)crc_val);
     }
-#endif
     if (ch->len > patch_len - off) {
       TMD_LOG("TinyMLDelta: chunk payload exceeds patch len idx=%lu\n",
               (unsigned long)idx);
@@ -681,6 +681,8 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
         return TMD_STATUS_ERR_INTEGRITY;
       }
     }
+#else
+    (void)crc_val;
 #endif
 
     if (ch->enc == 0) { /* RAW: write verbatim from the patch buffer */
