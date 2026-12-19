@@ -6,6 +6,7 @@ roundtrip tests to assert patch(base, target) reconstructs target byte-exactly.
 
 License: Apache-2.0
 """
+
 import struct
 import zlib
 
@@ -30,7 +31,7 @@ def _lz4_block_decode(src: bytes) -> bytes:
                 litlen += b
                 if b != 255:
                     break
-        out += src[sp:sp + litlen]
+        out += src[sp : sp + litlen]
         sp += litlen
         if sp >= n:
             break
@@ -60,17 +61,17 @@ def _apply_copyadd(base, patch, nch, tlen, mlen, has_crc) -> bytes:
         op = patch[p]
         p += 1
         if op == 1:  # COPY src_off,len from base
-            src, length = struct.unpack("<II", patch[p:p + 8])
+            src, length = struct.unpack("<II", patch[p : p + 8])
             p += 8
-            out += base[src:src + length]
-        else:        # ADD enc,len [crc] data
-            enc, length = struct.unpack("<BI", patch[p:p + 5])
+            out += base[src : src + length]
+        else:  # ADD enc,len [crc] data
+            enc, length = struct.unpack("<BI", patch[p : p + 5])
             p += 5
             crc = None
             if has_crc:
-                crc = struct.unpack("<I", patch[p:p + 4])[0]
+                crc = struct.unpack("<I", patch[p : p + 4])[0]
                 p += 4
-            data = patch[p:p + length]
+            data = patch[p : p + length]
             p += length
             if crc is not None and (zlib.crc32(data) & 0xFFFFFFFF) != crc:
                 raise ValueError("ADD CRC mismatch")
@@ -90,9 +91,7 @@ def _apply_copyadd(base, patch, nch, tlen, mlen, has_crc) -> bytes:
 
 def apply_patch(base: bytes, patch: bytes) -> bytes:
     """Apply a .tmd patch to `base` and return the reconstructed target bytes."""
-    v, algo, nch, blen, tlen, _bchk, _tchk, mlen, _flags = struct.unpack(
-        HDR_FMT, patch[:_HS]
-    )
+    v, algo, nch, blen, tlen, _bchk, _tchk, mlen, _flags = struct.unpack(HDR_FMT, patch[:_HS])
     if v != 1:
         raise ValueError(f"unsupported version {v}")
     if len(base) != blen:
@@ -109,13 +108,13 @@ def apply_patch(base: bytes, patch: bytes) -> bytes:
 
     p = _HS + mlen
     for _ in range(nch):
-        off, ln, enc, has_crc = struct.unpack(CHUNK_FMT, patch[p:p + _CS])
+        off, ln, enc, has_crc = struct.unpack(CHUNK_FMT, patch[p : p + _CS])
         p += _CS
         crc = None
         if has_crc:
-            crc = struct.unpack("<I", patch[p:p + 4])[0]
+            crc = struct.unpack("<I", patch[p : p + 4])[0]
             p += 4
-        payload = patch[p:p + ln]
+        payload = patch[p : p + ln]
         p += ln
         if crc is not None and (zlib.crc32(payload) & 0xFFFFFFFF) != crc:
             raise ValueError(f"CRC mismatch at offset {off}")
@@ -129,6 +128,6 @@ def apply_patch(base: bytes, patch: bytes) -> bytes:
             payload = bytes(dec)
         elif enc == 2:  # LZ4 raw block (mirrors the C decoder)
             payload = _lz4_block_decode(payload)
-        out[off:off + len(payload)] = payload
+        out[off : off + len(payload)] = payload
 
     return bytes(out)

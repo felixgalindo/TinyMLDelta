@@ -64,8 +64,8 @@ typedef struct {
 typedef struct {
   tmd_slot_t slotA;     /**< Primary model slot */
   tmd_slot_t slotB;     /**< Secondary model slot */
-  uint32_t   meta_addr; /**< Flash region used for journaling */
-  uint32_t   meta_size; /**< Journal size in bytes */
+  uint32_t meta_addr; /**< Flash region used for journaling */
+  uint32_t meta_size; /**< Journal size in bytes */
 } tmd_layout_t;
 
 /* --------------------------------------------------------------------------
@@ -85,7 +85,7 @@ typedef struct {
   uint32_t magic;          /**< Must match TMD_JOURNAL_MAGIC */
   uint32_t patch_id;       /**< Optional patch identifier */
   uint32_t next_chunk_idx; /**< Next unapplied chunk index */
-  uint8_t  target_slot;    /**< Destination slot (0=A, 1=B) */
+  uint8_t target_slot;    /**< Destination slot (0=A, 1=B) */
 } tmd_journal_t;
 
 /* --------------------------------------------------------------------------

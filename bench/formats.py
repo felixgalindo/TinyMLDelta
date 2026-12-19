@@ -35,13 +35,14 @@ import numpy as np
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
-from patchsize import measure          # noqa: E402
+from patchsize import measure  # noqa: E402
 from backends import measure_backends  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #
 #  Canonical weights + the two logical updates (shared across all formats)     #
 # --------------------------------------------------------------------------- #
+
 
 def base_weights(seed: int = 1):
     rng = np.random.default_rng(seed)
@@ -55,19 +56,20 @@ def base_weights(seed: int = 1):
 
 def update_weight(w):
     w2 = {k: v.copy() for k, v in w.items()}
-    w2["W2"].flat[0] += 0.5                 # one weight changes (same size)
+    w2["W2"].flat[0] += 0.5  # one weight changes (same size)
     return w2
 
 
 def update_grow(w):
     w2 = {k: v.copy() for k, v in w.items()}
-    w2["extra"] = np.arange(64, dtype=np.float32)   # model grows
+    w2["extra"] = np.arange(64, dtype=np.float32)  # model grows
     return w2
 
 
 # --------------------------------------------------------------------------- #
 #  Serializers                                                                 #
 # --------------------------------------------------------------------------- #
+
 
 def to_flat(w) -> bytes:
     """A simple contiguous-tensor container (GGUF / raw-weights class)."""
@@ -84,6 +86,7 @@ def to_flat(w) -> bytes:
 
 def to_onnx(w) -> bytes:
     from onnx import TensorProto, helper, numpy_helper
+
     inits = [numpy_helper.from_array(v, k) for k, v in w.items()]
     nodes = [
         helper.make_node("Gemm", ["X", "W1", "b1"], ["h0"]),
@@ -91,18 +94,18 @@ def to_onnx(w) -> bytes:
         helper.make_node("Gemm", ["h1", "W2", "b2"], ["Y"]),
     ]
     graph = helper.make_graph(
-        nodes, "mlp",
+        nodes,
+        "mlp",
         [helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 16])],
         [helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, 4])],
         inits,
     )
-    return helper.make_model(
-        graph, opset_imports=[helper.make_opsetid("", 13)]
-    ).SerializeToString()
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)]).SerializeToString()
 
 
 def to_tflite(w) -> bytes:
     import tensorflow as tf
+
     inp = tf.keras.Input(shape=(16,))
     x = tf.keras.layers.Dense(8, activation="relu")(inp)
     out = tf.keras.layers.Dense(4)(x)
@@ -113,6 +116,7 @@ def to_tflite(w) -> bytes:
 
 # --------------------------------------------------------------------------- #
 
+
 def run(fmt_name, serialize, updates):
     base_w = base_weights()
     base = serialize(base_w)
@@ -121,21 +125,32 @@ def run(fmt_name, serialize, updates):
         target = serialize(up(base_w))
         m = measure(base, target)
         bk = measure_backends(base, target)
-        rows.append((fmt_name, up_name, len(base), len(target),
-                     m["tmd_bytes"], m["tmd_ratio"], bk["rle"]["bytes"],
-                     bk["lz4"]["bytes"]))
+        rows.append(
+            (
+                fmt_name,
+                up_name,
+                len(base),
+                len(target),
+                m["tmd_bytes"],
+                m["tmd_ratio"],
+                bk["rle"]["bytes"],
+                bk["lz4"]["bytes"],
+            )
+        )
     return rows
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--tflite", action="store_true", help="also test TFLite (needs TF)")
     args = ap.parse_args()
 
     formats = [("flat", to_flat)]
     try:
         import onnx  # noqa: F401
+
         formats.append(("onnx", to_onnx))
     except Exception:
         print("[skip] onnx not installed")
@@ -150,13 +165,17 @@ def main():
             ups.append(("grow", update_grow))
         rows += run(name, ser, ups)
 
-    print(f"\n  {'format':8}{'update':8}{'base':>8}{'target':>8}"
-          f"{'tmd':>8}{'ratio':>8}{'rle':>7}{'lz4':>7}")
-    for (f, u, b, t, tmd, ratio, rle, lz4) in rows:
+    print(
+        f"\n  {'format':8}{'update':8}{'base':>8}{'target':>8}"
+        f"{'tmd':>8}{'ratio':>8}{'rle':>7}{'lz4':>7}"
+    )
+    for f, u, b, t, tmd, ratio, rle, lz4 in rows:
         rt = f"{ratio*100:.2f}%" if ratio else "—"
-        print(f"  {f:8}{u:8}{b:>8}{t:>8}{tmd:>8}{rt:>8}"
-              f"{(rle if rle is not None else '—'):>7}"
-              f"{(lz4 if lz4 is not None else '—'):>7}")
+        print(
+            f"  {f:8}{u:8}{b:>8}{t:>8}{tmd:>8}{rt:>8}"
+            f"{(rle if rle is not None else '—'):>7}"
+            f"{(lz4 if lz4 is not None else '—'):>7}"
+        )
 
 
 if __name__ == "__main__":

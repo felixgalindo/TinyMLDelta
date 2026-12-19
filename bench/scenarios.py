@@ -44,8 +44,9 @@ def _compile(m: keras.Model, lr: float):
     )
 
 
-def incremental_finetune(base, x_new, y_new, epochs: int, lr: float = 1e-4,
-                         batch: int = 128, verbose: int = 0) -> keras.Model:
+def incremental_finetune(
+    base, x_new, y_new, epochs: int, lr: float = 1e-4, batch: int = 128, verbose: int = 0
+) -> keras.Model:
     """S1: continue training the whole network on new data for `epochs`."""
     m = _clone_from(base)
     _compile(m, lr)
@@ -53,8 +54,9 @@ def incremental_finetune(base, x_new, y_new, epochs: int, lr: float = 1e-4,
     return m
 
 
-def domain_shift(base, x_drift, y_drift, epochs: int = 10, lr: float = 1e-4,
-                 batch: int = 128, verbose: int = 0) -> keras.Model:
+def domain_shift(
+    base, x_drift, y_drift, epochs: int = 10, lr: float = 1e-4, batch: int = 128, verbose: int = 0
+) -> keras.Model:
     """S2: recover accuracy on drifted field data (full-network fine-tune)."""
     m = _clone_from(base)
     _compile(m, lr)
@@ -62,12 +64,13 @@ def domain_shift(base, x_drift, y_drift, epochs: int = 10, lr: float = 1e-4,
     return m
 
 
-def head_update(base, x_new, y_new, epochs: int = 10, lr: float = 1e-3,
-                batch: int = 128, verbose: int = 0) -> keras.Model:
+def head_update(
+    base, x_new, y_new, epochs: int = 10, lr: float = 1e-3, batch: int = 128, verbose: int = 0
+) -> keras.Model:
     """S3: freeze backbone, retrain only the classifier head."""
     m = _clone_from(base)
     for layer in m.layers:
-        layer.trainable = (layer.name == "classifier_head")
+        layer.trainable = layer.name == "classifier_head"
     _compile(m, lr)
     m.fit(x_new, y_new, epochs=epochs, batch_size=batch, verbose=verbose)
     return m

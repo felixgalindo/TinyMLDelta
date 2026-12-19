@@ -39,9 +39,9 @@ extern "C" {
  */
 
 typedef struct __attribute__((packed)) {
-  uint8_t  v;          /**< Format version. Must be 1 for this implementation. */
+  uint8_t v;          /**< Format version. Must be 1 for this implementation. */
 
-  uint8_t  algo;       /**< Integrity algorithm:
+  uint8_t algo;       /**< Integrity algorithm:
                             0 = none
                             1 = CRC32
                             2 = SHA256
@@ -55,10 +55,10 @@ typedef struct __attribute__((packed)) {
 
   uint32_t target_len; /**< Size of the target model in bytes. */
 
-  uint8_t  base_chk[32];   /**< Digest of base model (CRC padded to 32 bytes,
+  uint8_t base_chk[32];   /**< Digest of base model (CRC padded to 32 bytes,
                                 or SHA-256, or CMAC+CRC). */
 
-  uint8_t  target_chk[32]; /**< Digest of target model (same algorithm as above). */
+  uint8_t target_chk[32]; /**< Digest of target model (same algorithm as above). */
 
   uint16_t meta_len;   /**< Total size in bytes of the metadata TLV block
                             immediately following this header. */
@@ -66,7 +66,6 @@ typedef struct __attribute__((packed)) {
   uint16_t flags;      /**< Reserved for future extensions (semantic versioning,
                             signature flags, encryption policy, etc.). */
 } tmd_hdr_t;
-
 
 /* --------------------------------------------------------------------------
  *  Chunk Record Header
@@ -94,14 +93,13 @@ typedef struct __attribute__((packed)) {
 
   uint16_t len;      /**< Length of encoded payload in bytes (RAW or RLE). */
 
-  uint8_t  enc;      /**< Encoding:
+  uint8_t enc;      /**< Encoding:
                           0 = RAW
                           1 = RLE
                           Future: LZ4Tiny, etc. */
 
-  uint8_t  has_crc;  /**< If 1, a CRC32 appears immediately before payload. */
+  uint8_t has_crc;  /**< If 1, a CRC32 appears immediately before payload. */
 } tmd_chunk_hdr_t;
-
 
 /* --------------------------------------------------------------------------
  *  Metadata TLV (Type-Length-Value)
@@ -122,7 +120,6 @@ typedef struct __attribute__((packed)) {
   uint8_t len;   /**< Length of the following value. */
 } tmd_meta_tlv_t;
 
-
 /* --------------------------------------------------------------------------
  *  Standard Metadata Tags
  * --------------------------------------------------------------------------
@@ -140,22 +137,22 @@ typedef struct __attribute__((packed)) {
 
 enum {
   TMD_META_REQ_ARENA_BYTES = 0x01, /**< u32 — required arena size in bytes. */
-  TMD_META_TFLM_ABI        = 0x02, /**< u16 — required TFLM ABI/schema. */
-  TMD_META_OPSET_HASH      = 0x03, /**< u32 — builtin operator set hash. */
-  TMD_META_IO_HASH         = 0x04, /**< u32 — tensor I/O signature hash. */
+  TMD_META_TFLM_ABI = 0x02, /**< u16 — required TFLM ABI/schema. */
+  TMD_META_OPSET_HASH = 0x03, /**< u32 — builtin operator set hash. */
+  TMD_META_IO_HASH = 0x04, /**< u32 — tensor I/O signature hash. */
 
   /** Vendor or platform-specific TLVs begin here. */
-  TMD_META_VENDOR_BEGIN    = 0x80,
+  TMD_META_VENDOR_BEGIN = 0x80,
 };
 
 /* Header `flags` bits. */
-#define TMD_FLAG_COPYADD  0x0001  /**< body is a COPY/ADD opcode stream */
+#define TMD_FLAG_COPYADD 0x0001  /**< body is a COPY/ADD opcode stream */
 
 /* COPY/ADD opcodes (when TMD_FLAG_COPYADD is set):
  *   OP_ADD : [u8=0][enc u8][len u32][crc u32?][data...]  write decoded at cursor
  *   OP_COPY: [u8=1][src_off u32][len u32]                copy from active slot   */
-#define TMD_OP_ADD   0
-#define TMD_OP_COPY  1
+#define TMD_OP_ADD  0
+#define TMD_OP_COPY 1
 
 #ifdef __cplusplus
 } /* extern "C" */
