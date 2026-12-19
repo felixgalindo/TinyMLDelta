@@ -169,11 +169,15 @@ static int tmd_lz4_block_decode(const uint8_t* src, uint32_t srclen, uint8_t* ds
 }
 #endif /* TMD_FEAT_LZ4TINY */
 
-#if TMD_FEAT_COPYADD
+#if TMD_FEAT_COPYADD || TMD_FEAT_CRC32
+/** @brief Little-endian uint32 at @p p (any alignment). */
 static uint32_t tmd_rd_u32(const uint8_t* p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
          ((uint32_t)p[3] << 24);
 }
+#endif
+
+#if TMD_FEAT_COPYADD
 
 /**
  * @brief Apply a COPY/ADD opcode stream, building the inactive slot from
@@ -404,6 +408,62 @@ static tmd_status_t tmd_verify_sig(const tmd_ports_t* P, const uint8_t* patch,
 }
 #endif
 
+#if TMD_FEAT_CRC32
+/**
+ * @brief zlib CRC-32 of @p len bytes of flash at @p addr.
+ *
+ * Reads through a scratch buffer and updates the CRC incrementally, so the
+ * port's crc32() (which needs the data in one buffer) is not used.
+ */
+static tmd_status_t tmd_flash_crc32(const tmd_ports_t* P, uint32_t addr, uint32_t len,
+                                    uint32_t* out) {
+  uint8_t buf[TMD_SCRATCH_SZ];
+  uint32_t crc = 0xFFFFFFFFu;
+  while (len > 0) {
+    uint32_t n = (len > TMD_SCRATCH_SZ) ? TMD_SCRATCH_SZ : len;
+    if (!P->flash_read(addr, buf, n)) return TMD_STATUS_ERR_FLASH;
+    for (uint32_t i = 0; i < n; ++i) {
+      crc ^= buf[i];
+      for (int k = 0; k < 8; ++k) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    addr += n;
+    len -= n;
+  }
+  *out = crc ^ 0xFFFFFFFFu;
+  return TMD_STATUS_OK;
+}
+#endif
+
+/**
+ * @brief Read the built slot back and compare it with the target digest.
+ *
+ * Runs before the flip on every apply path (roadmap 1.1), so a slot that was
+ * built wrong (a port that corrupts writes, flash that was not erased, or a
+ * patch whose records do not produce its own target) is never activated.
+ * Patches without a CRC-32 digest (algo 0) and builds without CRC32 skip it.
+ */
+static tmd_status_t tmd_verify_target(const tmd_ports_t* P, const tmd_hdr_t* hdr,
+                                      const tmd_slot_t* slot_dst) {
+#if TMD_FEAT_CRC32
+  if (hdr->algo == 1) {
+    uint32_t crc = 0;
+    tmd_status_t st = tmd_flash_crc32(P, slot_dst->addr, hdr->target_len, &crc);
+    if (st != TMD_STATUS_OK) return st;
+    uint32_t expect = tmd_rd_u32(hdr->target_chk);
+    if (crc != expect) {
+      TMD_LOG("TinyMLDelta: target digest mismatch (got=0x%08lx exp=0x%08lx)\n",
+              (unsigned long)crc, (unsigned long)expect);
+      return TMD_STATUS_ERR_INTEGRITY;
+    }
+  }
+#else
+  (void)P;
+  (void)hdr;
+  (void)slot_dst;
+#endif
+  return TMD_STATUS_OK;
+}
+
 /**
  * @brief Copy an entire slot from src to dst using the ports interface.
  *
@@ -459,155 +519,21 @@ static tmd_status_t tmd_copy_slot(const tmd_ports_t* P, const tmd_slot_t* src,
 }
 
 /**
- * @brief Apply a TinyMLDelta patch already resident in memory.
+ * @brief Build the inactive slot from a positional chunk patch.
  *
- * Typical flow:
- *   1. Parse and validate header.
- *   2. Parse metadata TLVs and enforce guardrails.
- *   3. Clone active slot into inactive slot.
- *   4. Apply each chunk into the inactive slot.
- *   5. Flip active slot to the updated one.
+ * Copies the active slot into the inactive one, then writes each chunk at its
+ * offset. Chunks overwrite bytes the copy already programmed, so this path
+ * needs a port that can rewrite bytes in place (RAM-like); on NOR flash the
+ * write fails or the target digest check rejects the result.
  *
- * @param patch      Pointer to patch bytes.
- * @param patch_len  Length of patch in bytes.
- *
- * @return TMD_STATUS_OK on success, error code otherwise.
+ * @return TMD_STATUS_OK when every chunk was written, error code otherwise.
  */
-tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len) {
-  const tmd_ports_t* P = tmd_ports();
-  const tmd_layout_t* L = tmd_layout();
-  if (!P || !L || !patch || patch_len < sizeof(tmd_hdr_t)) {
-    TMD_LOG("TinyMLDelta: invalid params (P=%p L=%p patch=%p len=%lu)\n", (const void*)P,
-            (const void*)L, (const void*)patch, (unsigned long)patch_len);
-    return TMD_STATUS_ERR_PARAM;
-  }
-
-  const tmd_hdr_t* hdr = (const tmd_hdr_t*)patch;
-
-  /* Patch header debug. */
-  TMD_LOG("TinyMLDelta: ---- Patch Header ----\n");
-  TMD_LOG("TinyMLDelta: v=%u algo=%u chunks_n=%u\n", (unsigned)hdr->v,
-          (unsigned)hdr->algo, (unsigned)hdr->chunks_n);
-  TMD_LOG("TinyMLDelta: base_len=%lu target_len=%lu\n", (unsigned long)hdr->base_len,
-          (unsigned long)hdr->target_len);
-  TMD_LOG("TinyMLDelta: meta_len=%u flags=0x%04x\n", (unsigned)hdr->meta_len,
-          (unsigned)hdr->flags);
-
-  if (hdr->v != 1) {
-    TMD_LOG("TinyMLDelta: unsupported patch version %u\n", (unsigned)hdr->v);
-    return TMD_STATUS_ERR_HDR;
-  }
-
-#if TMD_FEAT_VERIFY_SIG
-  /* Authenticity FIRST — reject unsigned/forged patches before trusting any
-   * header/metadata content or touching flash. */
-  {
-    tmd_status_t sst = tmd_verify_sig(P, patch, patch_len);
-    if (sst != TMD_STATUS_OK) return sst;
-  }
-#endif
-
-#if TMD_USE_CRC32
-  if (hdr->algo != 1) {
-    TMD_LOG("TinyMLDelta: algo=%u not supported (expected CRC32=1)\n",
-            (unsigned)hdr->algo);
-    return TMD_STATUS_ERR_UNSUPPORTED;
-  }
-#else
-  (void)hdr;
-#endif
-
-  size_t off = sizeof(tmd_hdr_t);
-  if (hdr->meta_len > patch_len - off) {
-    TMD_LOG("TinyMLDelta: meta_len out of range (off=%lu meta_len=%u len=%lu)\n",
-            (unsigned long)off, (unsigned)hdr->meta_len, (unsigned long)patch_len);
-    return TMD_STATUS_ERR_HDR;
-  }
-
-  /* Parse metadata TLVs. */
-  tmd_meta_state_t meta;
-  tmd_status_t st = tmd_parse_meta(patch + off, hdr->meta_len, &meta);
-  if (st != TMD_STATUS_OK) {
-    TMD_LOG("TinyMLDelta: tmd_parse_meta failed (%d)\n", (int)st);
-    return st;
-  }
-
-  /* Guardrail checks. */
-  st = tmd_check_guardrails(&meta);
-  if (st != TMD_STATUS_OK) {
-    TMD_LOG("TinyMLDelta: guardrail check failed (%d)\n", (int)st);
-    return st;
-  }
-
-  off += hdr->meta_len;
-
-  uint8_t active = P->get_active_slot();
-  uint8_t inactive = (active == 0) ? 1 : 0;
-  const tmd_slot_t* slot_src = (active == 0) ? &L->slotA : &L->slotB;
-  const tmd_slot_t* slot_dst = (inactive == 0) ? &L->slotA : &L->slotB;
-
-  TMD_LOG("TinyMLDelta: active slot=%u inactive=%u\n", (unsigned)active,
-          (unsigned)inactive);
-  TMD_LOG("TinyMLDelta: slotA addr=0x%08lx size=%lu\n", (unsigned long)L->slotA.addr,
-          (unsigned long)L->slotA.size);
-  TMD_LOG("TinyMLDelta: slotB addr=0x%08lx size=%lu\n", (unsigned long)L->slotB.addr,
-          (unsigned long)L->slotB.size);
-
-  if (slot_src->size != slot_dst->size) {
-    TMD_LOG("TinyMLDelta: slot size mismatch (src=%lu dst=%lu)\n",
-            (unsigned long)slot_src->size, (unsigned long)slot_dst->size);
-    return TMD_STATUS_ERR_PARAM;
-  }
-
-#if TMD_FEAT_VERIFY_BASE && TMD_FEAT_CRC32
-  /* Verify the active slot matches the patch's base digest (CRC32). Rejects a
-   * patch generated for a different base model before any flash is touched. */
-  if (hdr->algo == 1) {
-    if (hdr->base_len > slot_src->size) return TMD_STATUS_ERR_PARAM;
-    uint32_t expect = (uint32_t)hdr->base_chk[0] | ((uint32_t)hdr->base_chk[1] << 8) |
-                      ((uint32_t)hdr->base_chk[2] << 16) |
-                      ((uint32_t)hdr->base_chk[3] << 24);
-    uint8_t vbuf[TMD_SCRATCH_SZ];
-    uint32_t crc = 0xFFFFFFFFu, rem = hdr->base_len, vaddr = slot_src->addr;
-    while (rem > 0) {
-      uint32_t n = (rem > TMD_SCRATCH_SZ) ? TMD_SCRATCH_SZ : rem;
-      if (!P->flash_read(vaddr, vbuf, n)) return TMD_STATUS_ERR_FLASH;
-      for (uint32_t bi = 0; bi < n; ++bi) {       /* zlib CRC-32, incremental */
-        crc ^= vbuf[bi];
-        for (int k = 0; k < 8; ++k)
-          crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(crc & 1u)));
-      }
-      vaddr += n;
-      rem -= n;
-    }
-    crc ^= 0xFFFFFFFFu;
-    if (crc != expect) {
-      TMD_LOG("TinyMLDelta: base digest mismatch (got=0x%08lx exp=0x%08lx)\n",
-              (unsigned long)crc, (unsigned long)expect);
-      return TMD_STATUS_ERR_INTEGRITY;
-    }
-  }
-#endif
-
-  /* COPY/ADD opcode-stream patches build the inactive slot fresh (no copy). */
-  if (hdr->flags & TMD_FLAG_COPYADD) {
-#if TMD_FEAT_COPYADD
-    st = tmd_apply_copyadd(P, patch, patch_len, hdr, off, slot_src, slot_dst);
-    if (st != TMD_STATUS_OK) {
-      TMD_LOG("TinyMLDelta: COPY/ADD apply failed (%d)\n", (int)st);
-      return st;
-    }
-    if (!P->set_active_slot(inactive)) return TMD_STATUS_ERR_FLASH;
-    TMD_LOG("TinyMLDelta: COPY/ADD applied OK, new active slot=%u\n", (unsigned)inactive);
-    return TMD_STATUS_OK;
-#else
-    TMD_LOG("TinyMLDelta: COPY/ADD patch but TMD_FEAT_COPYADD disabled\n");
-    return TMD_STATUS_ERR_UNSUPPORTED;
-#endif
-  }
-
+static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
+                                     size_t patch_len, const tmd_hdr_t* hdr, size_t off,
+                                     const tmd_slot_t* slot_src,
+                                     const tmd_slot_t* slot_dst, uint8_t inactive) {
   /* Copy active slot to inactive slot. */
-  st = tmd_copy_slot(P, slot_src, slot_dst);
+  tmd_status_t st = tmd_copy_slot(P, slot_src, slot_dst);
   if (st != TMD_STATUS_OK) {
     TMD_LOG("TinyMLDelta: tmd_copy_slot failed (%d)\n", (int)st);
     return st;
@@ -627,8 +553,7 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
             (unsigned long)j.next_chunk_idx, (unsigned)j.target_slot);
   }
 #else
-  uint32_t next_chunk_idx = 0;
-  (void)next_chunk_idx;
+  (void)inactive;
 #endif
 
 #if TMD_FEAT_RLE
@@ -762,6 +687,154 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
   TMD_LOG("TinyMLDelta: clearing journal\n");
   P->journal_clear();
 #endif
+
+  return TMD_STATUS_OK;
+}
+
+/**
+ * @brief Apply a TinyMLDelta patch already resident in memory.
+ *
+ * Flow:
+ *   1. Parse and validate the header; check the base digest.
+ *   2. Parse metadata TLVs and enforce guardrails.
+ *   3. Build the inactive slot: from the COPY/ADD stream, or by copying the
+ *      active slot and writing positional chunks over it.
+ *   4. Read the inactive slot back and check the target digest.
+ *   5. Flip the active slot to the updated one.
+ *
+ * @param patch      Pointer to patch bytes.
+ * @param patch_len  Length of patch in bytes.
+ *
+ * @return TMD_STATUS_OK on success, error code otherwise.
+ */
+tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len) {
+  const tmd_ports_t* P = tmd_ports();
+  const tmd_layout_t* L = tmd_layout();
+  if (!P || !L || !patch || patch_len < sizeof(tmd_hdr_t)) {
+    TMD_LOG("TinyMLDelta: invalid params (P=%p L=%p patch=%p len=%lu)\n", (const void*)P,
+            (const void*)L, (const void*)patch, (unsigned long)patch_len);
+    return TMD_STATUS_ERR_PARAM;
+  }
+
+  const tmd_hdr_t* hdr = (const tmd_hdr_t*)patch;
+
+  /* Patch header debug. */
+  TMD_LOG("TinyMLDelta: ---- Patch Header ----\n");
+  TMD_LOG("TinyMLDelta: v=%u algo=%u chunks_n=%u\n", (unsigned)hdr->v,
+          (unsigned)hdr->algo, (unsigned)hdr->chunks_n);
+  TMD_LOG("TinyMLDelta: base_len=%lu target_len=%lu\n", (unsigned long)hdr->base_len,
+          (unsigned long)hdr->target_len);
+  TMD_LOG("TinyMLDelta: meta_len=%u flags=0x%04x\n", (unsigned)hdr->meta_len,
+          (unsigned)hdr->flags);
+
+  if (hdr->v != 1) {
+    TMD_LOG("TinyMLDelta: unsupported patch version %u\n", (unsigned)hdr->v);
+    return TMD_STATUS_ERR_HDR;
+  }
+
+#if TMD_FEAT_VERIFY_SIG
+  /* Authenticity FIRST — reject unsigned/forged patches before trusting any
+   * header/metadata content or touching flash. */
+  {
+    tmd_status_t sst = tmd_verify_sig(P, patch, patch_len);
+    if (sst != TMD_STATUS_OK) return sst;
+  }
+#endif
+
+#if TMD_USE_CRC32
+  if (hdr->algo != 1) {
+    TMD_LOG("TinyMLDelta: algo=%u not supported (expected CRC32=1)\n",
+            (unsigned)hdr->algo);
+    return TMD_STATUS_ERR_UNSUPPORTED;
+  }
+#else
+  (void)hdr;
+#endif
+
+  size_t off = sizeof(tmd_hdr_t);
+  if (hdr->meta_len > patch_len - off) {
+    TMD_LOG("TinyMLDelta: meta_len out of range (off=%lu meta_len=%u len=%lu)\n",
+            (unsigned long)off, (unsigned)hdr->meta_len, (unsigned long)patch_len);
+    return TMD_STATUS_ERR_HDR;
+  }
+
+  /* Parse metadata TLVs. */
+  tmd_meta_state_t meta;
+  tmd_status_t st = tmd_parse_meta(patch + off, hdr->meta_len, &meta);
+  if (st != TMD_STATUS_OK) {
+    TMD_LOG("TinyMLDelta: tmd_parse_meta failed (%d)\n", (int)st);
+    return st;
+  }
+
+  /* Guardrail checks. */
+  st = tmd_check_guardrails(&meta);
+  if (st != TMD_STATUS_OK) {
+    TMD_LOG("TinyMLDelta: guardrail check failed (%d)\n", (int)st);
+    return st;
+  }
+
+  off += hdr->meta_len;
+
+  uint8_t active = P->get_active_slot();
+  uint8_t inactive = (active == 0) ? 1 : 0;
+  const tmd_slot_t* slot_src = (active == 0) ? &L->slotA : &L->slotB;
+  const tmd_slot_t* slot_dst = (inactive == 0) ? &L->slotA : &L->slotB;
+
+  TMD_LOG("TinyMLDelta: active slot=%u inactive=%u\n", (unsigned)active,
+          (unsigned)inactive);
+  TMD_LOG("TinyMLDelta: slotA addr=0x%08lx size=%lu\n", (unsigned long)L->slotA.addr,
+          (unsigned long)L->slotA.size);
+  TMD_LOG("TinyMLDelta: slotB addr=0x%08lx size=%lu\n", (unsigned long)L->slotB.addr,
+          (unsigned long)L->slotB.size);
+
+  if (slot_src->size != slot_dst->size) {
+    TMD_LOG("TinyMLDelta: slot size mismatch (src=%lu dst=%lu)\n",
+            (unsigned long)slot_src->size, (unsigned long)slot_dst->size);
+    return TMD_STATUS_ERR_PARAM;
+  }
+  if (hdr->target_len > slot_dst->size) {
+    TMD_LOG("TinyMLDelta: target_len %lu larger than the slot (%lu)\n",
+            (unsigned long)hdr->target_len, (unsigned long)slot_dst->size);
+    return TMD_STATUS_ERR_PARAM;
+  }
+
+#if TMD_FEAT_VERIFY_BASE && TMD_FEAT_CRC32
+  /* Verify the active slot matches the patch's base digest (CRC32). Rejects a
+   * patch generated for a different base model before any flash is touched. */
+  if (hdr->algo == 1) {
+    if (hdr->base_len > slot_src->size) return TMD_STATUS_ERR_PARAM;
+    uint32_t crc = 0;
+    st = tmd_flash_crc32(P, slot_src->addr, hdr->base_len, &crc);
+    if (st != TMD_STATUS_OK) return st;
+    uint32_t expect = tmd_rd_u32(hdr->base_chk);
+    if (crc != expect) {
+      TMD_LOG("TinyMLDelta: base digest mismatch (got=0x%08lx exp=0x%08lx)\n",
+              (unsigned long)crc, (unsigned long)expect);
+      return TMD_STATUS_ERR_INTEGRITY;
+    }
+  }
+#endif
+
+  /* Build the inactive slot. COPY/ADD streams write it from the start; positional
+   * chunk patches copy the active slot and overwrite parts of it. */
+  if (hdr->flags & TMD_FLAG_COPYADD) {
+#if TMD_FEAT_COPYADD
+    st = tmd_apply_copyadd(P, patch, patch_len, hdr, off, slot_src, slot_dst);
+#else
+    TMD_LOG("TinyMLDelta: COPY/ADD patch but TMD_FEAT_COPYADD disabled\n");
+    return TMD_STATUS_ERR_UNSUPPORTED;
+#endif
+  } else {
+    st = tmd_apply_chunks(P, patch, patch_len, hdr, off, slot_src, slot_dst, inactive);
+  }
+  if (st != TMD_STATUS_OK) {
+    TMD_LOG("TinyMLDelta: building slot %u failed (%d)\n", (unsigned)inactive, (int)st);
+    return st;
+  }
+
+  /* Never activate a slot that does not hold the target. */
+  st = tmd_verify_target(P, hdr, slot_dst);
+  if (st != TMD_STATUS_OK) return st;
 
   if (!P->set_active_slot(inactive)) {
     TMD_LOG("TinyMLDelta: set_active_slot(%u) failed\n", (unsigned)inactive);

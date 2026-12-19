@@ -1,8 +1,9 @@
 """Pure-Python reference applier for .tmd patches (test oracle).
 
-Mirrors the C runtime semantics: copy base, grow/shrink to target_len, then
-apply each chunk (verifying CRC, decoding RLE) at its offset. Used by the
-roundtrip tests to assert patch(base, target) reconstructs target byte-exactly.
+Mirrors the C runtime semantics: check the base digest, copy base, grow/shrink
+to target_len, then apply each chunk (verifying CRC, decoding RLE) at its
+offset, and check the result against the target digest. Used by the roundtrip
+tests to assert patch(base, target) reconstructs target byte-exactly.
 
 License: Apache-2.0
 """
@@ -89,17 +90,32 @@ def _apply_copyadd(base, patch, nch, tlen, mlen, has_crc) -> bytes:
     return bytes(out)
 
 
+def _crc_digest(data: bytes) -> bytes:
+    """CRC-32 digest as stored in the header's first four digest bytes."""
+    return struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF)
+
+
 def apply_patch(base: bytes, patch: bytes) -> bytes:
     """Apply a .tmd patch to `base` and return the reconstructed target bytes."""
-    v, algo, nch, blen, tlen, _bchk, _tchk, mlen, _flags = struct.unpack(HDR_FMT, patch[:_HS])
+    v, algo, nch, blen, tlen, bchk, tchk, mlen, flags = struct.unpack(HDR_FMT, patch[:_HS])
     if v != 1:
         raise ValueError(f"unsupported version {v}")
     if len(base) != blen:
         raise ValueError(f"base length {len(base)} != header base_len {blen}")
+    if algo == 1 and _crc_digest(base) != bchk[:4]:
+        raise ValueError("base digest mismatch")
 
-    if _flags & 0x0001:  # FLAG_COPYADD: opcode stream, not positional chunks
-        return _apply_copyadd(base, patch, nch, tlen, mlen, algo == 1)
+    if flags & 0x0001:  # FLAG_COPYADD: opcode stream, not positional chunks
+        out = _apply_copyadd(base, patch, nch, tlen, mlen, algo == 1)
+    else:
+        out = _apply_chunks(base, patch, nch, tlen, mlen)
+    if algo == 1 and _crc_digest(out) != tchk[:4]:
+        raise ValueError("target digest mismatch")
+    return out
 
+
+def _apply_chunks(base, patch, nch, tlen, mlen) -> bytes:
+    """Apply a positional chunk patch (mirrors the C runtime)."""
     out = bytearray(base)
     if tlen > len(out):
         out.extend(b"\x00" * (tlen - len(out)))

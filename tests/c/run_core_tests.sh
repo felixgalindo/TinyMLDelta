@@ -167,8 +167,21 @@ for c in raw-wrap:PARAM rle-wrap:PARAM lz4-wrap:PARAM copy-wrap:PARAM add-wrap:H
   check "${c%%:*} (ram)" ram "" --expect "${c#*:}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
 done
 
-# Positional patches overwrite bytes in place, which NOR flash cannot do.
+# The slot is read back and compared with the target digest before the flip.
+for c in target-digest:INTEGRITY target-too-big:PARAM; do
+  "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+  check "${c%%:*} (ram)" ram "" --expect "${c#*:}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+done
+"$PY" "$HERE/craft_patch.py" target-digest-copyadd "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+check "target-digest, copy/add (nor)" nor "" --expect INTEGRITY \
+  "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+
+# Positional patches overwrite bytes in place, which NOR flash cannot do: the
+# write fails, or on lenient (SPI-NOR-like) flash it silently corrupts the slot
+# and the target digest check must catch it.
 check "positional patch (nor)" nor "" --expect FLASH "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+check "positional patch, lenient (nor)" nor "" --expect INTEGRITY --lenient \
+  "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 
 # A flash operation that fails part-way through the build.
 for op in 1 3; do

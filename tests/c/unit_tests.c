@@ -37,11 +37,16 @@ static int g_pass = 0, g_fail = 0;
     } \
   } while (0)
 
-/* ---- mock flash for tmd_rle_decode_write ------------------------------- */
+/* ---- mock flash ---------------------------------------------------------- */
 static uint8_t g_flash[8192];
 static bool mock_write(uint32_t addr, const void* src, uint32_t len) {
   if (addr + len > sizeof(g_flash)) return false;
   memcpy(g_flash + addr, src, len);
+  return true;
+}
+static bool mock_read(uint32_t addr, void* dst, uint32_t len) {
+  if (addr + len > sizeof(g_flash)) return false;
+  memcpy(dst, g_flash + addr, len);
   return true;
 }
 
@@ -54,6 +59,29 @@ static void test_range_ok(void) {
   CHECK(!tmd_range_ok(101, 0, 100), "range_ok offset past the end");
   CHECK(!tmd_range_ok(0xFFFFFFF0u, 0x10u, 100), "range_ok offset + length wraps to 0");
   CHECK(!tmd_range_ok(0xFFFFFFFFu, 0xFFFFFFFFu, 100), "range_ok both maximal");
+}
+
+static void test_flash_crc32(void) {
+  tmd_ports_t P;
+  memset(&P, 0, sizeof(P));
+  P.flash_read = mock_read;
+  uint32_t crc = 0;
+
+  memcpy(g_flash + 5, "123456789", 9); /* the CRC-32 check value */
+  CHECK(tmd_flash_crc32(&P, 5, 9, &crc) == TMD_STATUS_OK && crc == 0xCBF43926u,
+        "flash_crc32 check value");
+
+  /* 3000 bytes span three scratch-buffer reads: same CRC as computed at once */
+  for (uint32_t i = 0; i < 3000; ++i) g_flash[i] = (uint8_t)(i * 7u + 3u);
+  uint32_t ref = 0xFFFFFFFFu;
+  for (uint32_t i = 0; i < 3000; ++i) {
+    ref ^= g_flash[i];
+    for (int k = 0; k < 8; ++k) ref = (ref >> 1) ^ (0xEDB88320u & (0u - (ref & 1u)));
+  }
+  CHECK(tmd_flash_crc32(&P, 0, 3000, &crc) == TMD_STATUS_OK && crc == (ref ^ 0xFFFFFFFFu),
+        "flash_crc32 across scratch reads");
+  CHECK(tmd_flash_crc32(&P, 8000, 1000, &crc) == TMD_STATUS_ERR_FLASH,
+        "flash_crc32 read failure");
 }
 
 static void test_rle_decoded_len(void) {
@@ -148,6 +176,7 @@ static void test_verify_sig(void) {
 
 int main(void) {
   test_range_ok();
+  test_flash_crc32();
   test_rle_decoded_len();
   test_rle_decode_write();
   test_lz4_literals();

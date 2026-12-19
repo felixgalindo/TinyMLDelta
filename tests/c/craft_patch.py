@@ -10,6 +10,9 @@ bad record or header field, named by the case:
     copy-wrap       COPY/ADD COPY whose source offset + length wraps
     add-wrap        COPY/ADD ADD whose length runs far past the end of the patch
     target-too-big  target_len larger than the slot
+    target-digest   positional patch with no chunks and a wrong target digest
+    target-digest-copyadd
+                    COPY/ADD patch that copies the base, with a wrong target digest
 
 Usage: craft_patch.py <case> <base.bin> <out.tmd> <slot_size>
 
@@ -33,7 +36,12 @@ def digest(data: bytes) -> bytes:
     return struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF) + b"\x00" * 28
 
 
-def header(base: bytes, n_records: int, target_len: int, flags: int = 0) -> bytes:
+def header(
+    base: bytes, n_records: int, target_len: int, flags: int = 0, bad_target_chk: bool = False
+) -> bytes:
+    target_chk = bytearray(digest(base))
+    if bad_target_chk:
+        target_chk[0] ^= 0x01
     return struct.pack(
         HDR_FMT,
         1,
@@ -42,7 +50,7 @@ def header(base: bytes, n_records: int, target_len: int, flags: int = 0) -> byte
         len(base),
         target_len,
         digest(base),
-        digest(base),
+        bytes(target_chk),
         0,
         flags,
     )
@@ -73,6 +81,11 @@ def craft(case: str, base: bytes, slot: int) -> bytes:
         return header(base, 1, len(base), FLAG_COPYADD) + body
     if case == "target-too-big":
         return header(base, 0, slot + 4)
+    if case == "target-digest":
+        return header(base, 0, len(base), bad_target_chk=True)
+    if case == "target-digest-copyadd":
+        body = struct.pack("<BII", OP_COPY, 0, len(base))
+        return header(base, 1, len(base), FLAG_COPYADD, bad_target_chk=True) + body
     raise SystemExit(f"unknown case {case}")
 
 

@@ -60,6 +60,21 @@ def test_roundtrip_large_region(make_patch):
     assert apply_patch(base, make_patch(base, target)) == target
 
 
+@pytest.mark.parametrize("extra", [None, ["--copy-add"]])
+def test_wrong_digests_rejected(make_patch, extra):
+    """A patch whose base or target digest does not match is rejected."""
+    base = _rand(3000, 11)
+    target = bytearray(base)
+    target[100:200] = b"\x5a" * 100
+    patch = make_patch(base, bytes(target), extra=extra)
+    assert apply_patch(base, patch) == bytes(target)
+    for field, what in ((12, "base"), (44, "target")):  # digest offsets in the header
+        bad = bytearray(patch)
+        bad[field] ^= 0x01
+        with pytest.raises(ValueError, match=f"{what} digest mismatch"):
+            apply_patch(base, bytes(bad))
+
+
 def test_roundtrip_lz4(make_patch):
     """LZ4-encoded chunks reconstruct the target byte-exact."""
     pytest.importorskip("lz4")  # PatchGen needs lz4 to encode
