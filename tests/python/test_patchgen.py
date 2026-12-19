@@ -136,3 +136,54 @@ def test_copy_add_option_removed(tmp_path):
     assert res.returncode == 2
     assert "--copy-add" in res.stderr and "COPY/ADD format" in res.stderr
     assert not (tmp_path / "p.tmd").exists()
+
+
+# --- slot capacity --------------------------------------------------------- #
+
+
+def _run(tmp_path, base: bytes, target: bytes, *opts):
+    import subprocess
+    import sys
+
+    from conftest import PATCHGEN
+
+    (tmp_path / "b").write_bytes(base)
+    (tmp_path / "t").write_bytes(target)
+    out = tmp_path / "p.tmd"
+    res = subprocess.run(
+        [sys.executable, PATCHGEN, str(tmp_path / "b"), str(tmp_path / "t"), str(out), *opts],
+        capture_output=True,
+        text=True,
+    )
+    return res, out
+
+
+@pytest.mark.parametrize("fmt", ["copyadd", "positional"])
+def test_slot_size_refuses_a_target_that_does_not_fit(tmp_path, fmt):
+    """The device rejects a target_len larger than its slot; PatchGen refuses to
+    write such a patch, so it is never sent."""
+    res, out = _run(tmp_path, bytes(1000), bytes(1051), "--slot-size", "1050", "--format", fmt)
+    assert res.returncode == 1
+    assert "target" in res.stderr and "1051" in res.stderr and "1050" in res.stderr
+    assert not out.exists()
+
+
+def test_slot_size_refuses_a_base_that_does_not_fit(tmp_path):
+    res, out = _run(tmp_path, bytes(1051), bytes(1000), "--slot-size", "1050")
+    assert res.returncode == 1
+    assert "base" in res.stderr and "1051" in res.stderr
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("slot", ["1050", "0x41a"])
+def test_slot_size_exact_fit(tmp_path, slot):
+    res, out = _run(tmp_path, bytes(1000), bytes(1050), "--slot-size", slot)
+    assert res.returncode == 0, res.stderr
+    assert out.exists()
+
+
+@pytest.mark.parametrize("slot", ["0", "-1"])
+def test_slot_size_must_be_positive(tmp_path, slot):
+    res, out = _run(tmp_path, bytes(10), bytes(10), "--slot-size", slot)
+    assert res.returncode == 2
+    assert not out.exists()

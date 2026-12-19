@@ -39,6 +39,9 @@ Where:
 Usage (basic):
     python3 tinymldelta_patchgen.py base.tflite target.tflite patch.tmd
 
+Capacity:
+    --slot-size BYTES      refuse a base or target larger than the device's slot
+
 Metadata:
     --no-meta              do not derive metadata from the target
     --auto-meta            fail unless metadata can be derived
@@ -794,6 +797,20 @@ def debug_print_patch_header(path: str) -> None:
     print(f"  flags      : 0x{flags:04x}")
 
 
+def check_slot_capacity(base_len: int, target_len: int, slot_size: int) -> None:
+    """Exit with an error when the base or target does not fit the device's slot.
+
+    The device rejects such a patch before writing anything (base_len and
+    target_len are checked against the slot), so PatchGen refuses to write it.
+    """
+    for name, size in (("base", base_len), ("target", target_len)):
+        if size > slot_size:
+            sys.exit(
+                f"tinymldelta_patchgen: error: the {name} model is {size} bytes, larger "
+                f"than the {slot_size}-byte slot; the device would reject the patch"
+            )
+
+
 # --------------------------------------------------------------------------- #
 #                              Main entry point                               #
 # --------------------------------------------------------------------------- #
@@ -844,6 +861,15 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=8,
         help="positional: coalesce tiny diffs into their predecessor if nearby",
+    )
+
+    ap.add_argument(
+        "--slot-size",
+        type=lambda x: int(x, 0),
+        default=None,
+        metavar="BYTES",
+        help="size of the device's model slot (e.g. 0x40000); PatchGen refuses a "
+        "base or target that does not fit, which the device would reject",
     )
 
     # Metadata derived from a TFLite target (by default, when possible)
@@ -922,12 +948,16 @@ def main(argv: Optional[List[str]] = None) -> None:
         ap.error("--lz4-window must be at least 1")
     if args.auto_meta and args.no_meta:
         ap.error("--auto-meta and --no-meta contradict each other")
+    if args.slot_size is not None and args.slot_size < 1:
+        ap.error("--slot-size must be at least 1")
 
     # 1) Load models
     with open(args.base, "rb") as f:
         base = f.read()
     with open(args.target, "rb") as f:
         target = f.read()
+    if args.slot_size is not None:
+        check_slot_capacity(len(base), len(target), args.slot_size)
 
     # 2) Metadata: derived from a TFLite target unless --no-meta; explicit
     #    values take precedence.
