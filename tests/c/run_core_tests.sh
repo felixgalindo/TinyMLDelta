@@ -85,13 +85,13 @@ gen() {  # gen <kind> <base.bin> <target.bin>
   "$PY" - "$1" "$2" "$3" <<'PY'
 import sys, random
 kind, bp, tp = sys.argv[1], sys.argv[2], sys.argv[3]
-rng = random.Random(hash(kind) & 0xffff)
 def rnd(n,s): r=random.Random(s); return bytes(r.randrange(256) for _ in range(n))
 if kind == "identical":
     base = rnd(4000, 1); target = base
 elif kind == "scattered":
     base = bytearray(rnd(8000, 2)); target = bytearray(base)
-    for _ in range(150): target[rng.randrange(len(target))] ^= 0xFF
+    r2 = random.Random(16)
+    for _ in range(150): target[r2.randrange(len(target))] ^= 0xFF
     base, target = bytes(base), bytes(target)
 elif kind == "growth":
     base = rnd(4000, 3); target = base + rnd(1200, 4)
