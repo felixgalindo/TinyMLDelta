@@ -2,59 +2,83 @@
 
 **Incremental model updates for TinyML and embedded AI devices.**
 
-Instead of shipping a full TensorFlow Lite Micro model (20–200+ KB) over the air,
-TinyMLDelta ships a **tiny binary patch** that mutates the existing model in flash
-into a new one — safe, atomic, and guardrail-checked.
+Instead of sending a whole TensorFlow Lite Micro model over the air,
+TinyMLDelta sends a binary patch against the model the device already has. The
+device builds the new model in its second model slot, checks it against the
+patch's target digest, and switches to it only then. The C core runs in the
+application firmware; PatchGen, in Python, makes the patches.
 
 ---
 
 ## Results
 
-### POSIX simulation (no hardware required)
+### Patch size on a synthetic change
 
-| Metric | Value |
-|--------|-------|
-| Base model size | 67,440 bytes |
-| Target model size | 67,440 bytes |
-| **Patch size** | **475 bytes** |
-| Diff payload | 382 bytes (1 chunk) |
-| **Bandwidth reduction** | **99.3%** |
-| Integrity | CRC32 per chunk |
-| Slot strategy | A/B atomic swap |
-| Power loss | Running model never written; flip only after the digest check |
+The two models in `examples/modelgen/` are 67,664 B each: an untrained Conv1D
+and Dense classifier, and a copy with noise added to the weights of its last
+layer (`make_models.py`). Only that small layer changes, so this is close to a
+best case. Patch sizes for real fine-tunes are roadmap 3.1
+([docs/implementation-roadmap.md](docs/implementation-roadmap.md)).
 
-A weight-update to a real TFLite sensor model produces a **475-byte patch** instead
-of a **67 KB re-flash**. The entire update, verification, and slot flip runs in
-under a second on a simulated flash image.
+| Patch | PatchGen options | Size | Share of the model |
+|-------|------------------|-----:|-------------------:|
+| The whole model, no patch | (full model) | 67,664 B | 100.00% |
+| COPY/ADD with metadata (the default) | none | 504 B | 0.74% |
+| COPY/ADD without metadata | `--no-meta` | 482 B | 0.71% |
+| Positional chunks, without metadata | `--format positional --no-meta` | 475 B | 0.70% |
 
-This run used positional chunks without metadata, PatchGen's default when
-it was recorded. PatchGen now writes the COPY/ADD format and, for a TFLite
-model, 22 bytes of metadata for the device's guardrails: for the models in
-`examples/modelgen/` that is a 504-byte patch, 482 bytes with `--no-meta`,
-against 475 bytes as positional chunks without metadata
-(`--format positional --no-meta`)
-(`python3 cli/tinymldelta_patchgen.py examples/modelgen/base.tflite examples/modelgen/target.tflite patch.tmd`).
+Made with `python3 cli/tinymldelta_patchgen.py examples/modelgen/base.tflite
+examples/modelgen/target.tflite patch.tmd` and the options, with the `tflite`
+package installed, which derives the 22 bytes of metadata.
+`tests/python/test_readme_numbers.py` checks this table. The POSIX demo
+(`examples/posix/run_demo.sh`) makes the default patch and applies it to a
+simulated flash image:
 
 ```
-[run_demo] Patch size       :      475 bytes
-[run_demo] Base model size  :    67440 bytes
-[run_demo] Target model size:    67440 bytes
+[run_demo] Patch size       :      504 bytes
+[run_demo] Base model size  :    67664 bytes
+[run_demo] Target model size:    67664 bytes
 ...
-TinyMLDelta: chunk[0]: off=62728 len=382 enc=0 has_crc=1
-TinyMLDelta: patch applied OK, new active slot=0
+[run_demo] Step 5: apply patch to flash.bin
+Patch applied successfully.
+[run_demo] Step 6: verify flash contents match target model
+...
 [verify_flash] SUCCESS: target model found at offset 131072 in flash image.
 ```
+
+### Footprint
+
+The core's code and static data on Cortex-M4 (`-mcpu=cortex-m4 -mthumb -Os`),
+from `tests/size/measure_size.sh` with arm-none-eabi-gcc 14.2.1, the compiler
+CI uses; other compilers give somewhat different sizes. CI checks this table
+(`tests/python/test_readme_numbers.py`) and fails any build over its budget in
+`tests/size/budget.txt`.
+
+| Build | Code | Read-only data | Static RAM | Build flags |
+|-------|-----:|---------------:|-----------:|-------------|
+| defaults: COPY/ADD, RAW and RLE, CRC32, logging off | 1,532 B | 0 B | 0 B | none |
+| defaults + LZ4 | 1,776 B | 0 B | 4,096 B | `-DTMD_FEAT_LZ4TINY=1` |
+| COPY/ADD and positional chunks | 2,064 B | 0 B | 0 B | `-DTMD_FEAT_LEGACY_CHUNKS=1` |
+| positional chunks only | 1,112 B | 0 B | 0 B | `-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1` |
+| logging on | 2,540 B | 1,963 B | 0 B | `-DTMD_FEAT_LOG=1` |
+
+The static RAM with LZ4 is the decoder's window. During an apply the core
+also uses stack, including a `TMD_SCRATCH_SZ` buffer (1,024 B by default);
+peak stack is not measured yet (roadmap 3.4).
 
 ### Arduino UNO Q — live temperature anomaly demo
 
 | Metric | Value |
 |--------|-------|
 | Board | Arduino UNO Q (STM32U585 + Qualcomm aarch64 Linux) |
-| Sensor | Arduino Modulino Thermo (HS3003, Qwiic) |
-| Patch transport | ADB push to Linux co-processor |
+| Sensor | Arduino Modulino Thermo (HS3003, Qwiic), read by a sketch on the STM32U585 |
+| Where the patch is applied | On the Linux side, into RAM, through an in-memory port (`common/tmd_port_memory.h`); not into MCU flash |
+| Patch transport | ADB push to the Linux side |
 | Inference | TFLite C API or Edge Impulse SDK (two variants) |
 | Anomaly method | TFLite autoencoder (z-score normalized) |
-| Update | Live, no re-flash, CRC32 verified, < 1 ms apply |
+
+Recorded on the board in March 2026, with a positional patch, before the
+COPY/ADD format:
 
 ```
 [TRAIN] 200/200  25.15 C
@@ -67,31 +91,50 @@ TEMP 32.50 C  score=0.0600  *** ANOMALY ***
 
 ### Benchmarks
 
-Reproducible patch-size benchmarks across **compression backends**
-(RAW / RLE / LZ4 / bsdiff) and **model formats** (TFLite / ONNX / flat) — committed
-results and tables in **[`bench/README.md`](bench/README.md)** (snapshot CSV:
-[`bench/sample_results.csv`](bench/sample_results.csv)). Highlights: RLE/LZ4 reach
-**0.2–0.4%** on repetitive (quant-churn) updates, the best backend depends on the
-update type, and bsdiff is smallest but **not MCU-deployable**.
+[`bench/`](bench/README.md) compares the ADD encodings (RAW, RLE, LZ4) with
+bsdiff and gzip on synthetic 60 KB payloads, and one update across model
+formats (TFLite, ONNX, a flat format); a snapshot is in
+[`bench/sample_results.csv`](bench/sample_results.csv). The snapshot was
+recorded before the COPY/ADD format and does not measure real model updates.
+Re-running the benchmarks on trained models, with the COPY/ADD format, is
+roadmap 3.1.
 
 ---
 
-## What it solves
+## What it solves, and what it does not
 
 | Problem | TinyMLDelta's answer |
 |---------|----------------------|
-| OTA bandwidth cost | Ship diffs, not full models |
-| Flash wear | One write per changed byte, not the whole model |
-| Update latency | Seconds to transfer a patch vs minutes for a full image |
-| Fleet fragmentation | Guardrails enforce ABI/opset/arena compatibility before applying |
-| Bootloader complexity | No custom bootloader needed — just the C runtime in your firmware |
+| Bandwidth and airtime | Send a patch, not the model. How much smaller it is depends on how much of the model changed. |
+| A failed or interrupted update | The running model's slot is never written. The new model is built in the other slot and must match the target digest before the switch; an interrupted update is applied again from the start. |
+| Incompatible models | Guardrails check the model's arena estimate, TFLite schema version, op set and I/O against the firmware before anything is written. |
+| Bootloader changes | None: the core is a C library in the application firmware, and the application loads the model from the active slot. |
+
+What it does not do:
+
+- **Save flash wear.** Each update erases the inactive slot and programs the
+  new model once, whatever the patch size, as a whole-model A/B update does:
+  a patch saves transfer, not erase cycles. On every C integration case the
+  NOR-flash test port checks that no sector is erased twice, no write block is
+  programmed twice, and the running model's sectors are never touched
+  (`tests/c/run_core_tests.sh`).
+- **Save storage.** The device needs two model slots, each as large as the
+  largest model, and the slot marker. The whole patch must also be in RAM
+  while it applies, because `tmd_apply_patch_from_memory()` reads it from
+  memory; applying from a flash staging area is roadmap 4.2.
+- **Help when most of the model changes.** A patch is small only when most of
+  the model's bytes stay the same. A retrain that changes most weights, or a
+  new quantization, changes most bytes, and the patch approaches the model's
+  size. Roadmap 3.1 measures where that happens.
+- **Update the code that runs the model.** See
+  [When to use a patch vs a full firmware update](#when-to-use-a-patch-vs-a-full-firmware-update).
 
 ---
 
 ## Supported today
 
 - TensorFlow Lite Micro models
-- POSIX / macOS simulated flash environment
+- A POSIX (macOS, Linux) demo on a simulated flash image
 - CRC-32 over the whole patch, checked before anything is written, plus base
   and target digests
 - A/B slot atomic updates
@@ -99,16 +142,18 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
   only after the new one passes the target digest check (skipped only by
   `TMD_NO_CHECK` builds and by patches with no digest), and an interrupted
   update is simply applied again
-- Arduino UNO Q (STM32U585 + Zephyr)
-- STM32L4 bare-metal port, tested on a SensorTile (STM32L476JG), in [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md)
-- Edge Impulse SDK integration (external model loading)
+- Arduino UNO Q demo, applying patches on the board's Linux side, into RAM
+- STM32L4 bare-metal port, run on a SensorTile (STM32L476JG) with positional
+  patches, in
+  [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md); its
+  later changes have not been run on hardware yet
+- Edge Impulse SDK integration (external model loading), in the UNO Q demo
 - **COPY/ADD structure-aware patches** (the default format): COPY
   records reuse runs of the base, and ADD records carry new bytes as RAW, RLE or
   LZ4 (LZ4 via `--lz4`; device needs `TMD_FEAT_LZ4TINY`). They are robust to
   serialization offset shifts and model growth (architecture updates), and built
-  with erase-first, whole-block writes, so they work on NOR flash. The default
-  core build is 1,480 B of code on Cortex-M4, or 1,752 B with LZ4
-  (`tests/size/measure_size.sh`).
+  with erase-first, whole-block writes, so they work on NOR flash. Code size:
+  [Footprint](#footprint).
 - Positional patches (`--format positional`) for RAM-like storage, in a core
   built with `TMD_FEAT_LEGACY_CHUNKS=1`; other builds reject them before writing
   anything
@@ -119,7 +164,10 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
   of COPY/ADD patches is rejected or builds exactly the target. Power lost
   during any erase, program or slot flip leaves the base or the target active,
   and applying the patch again completes the update. On a device, this also
-  needs the port's flip to meet the contract in `tinymldelta_ports.h`.
+  needs the port's flip to meet the contract in `tinymldelta_ports.h`. CI also
+  fuzzes the apply entry point with libFuzzer (`tests/fuzz/`).
+- A port-conformance program that checks a port on its target
+  ([docs/porting-guide.md](docs/porting-guide.md))
 - Guardrails: PatchGen derives the target's arena estimate, TFLite schema
   version, op-set hash and I/O hash from a `.tflite` file (with the `tflite`
   package), and the core checks them against the firmware before writing
@@ -149,14 +197,12 @@ for the threat model and the recommended industry-standard stack.
 
 ## On the roadmap
 
-- **Capability-envelope provisioning** for architecture updates (superset ops,
-  arena, slot, schema-flexible I/O) — see [docs/capability-envelope.md](docs/capability-envelope.md)
-- Reference Ed25519 / COSE_Sign1 verifier + SUIT manifest wrapping (see [docs/security.md](docs/security.md))
-- SHA-256 digests; AES-CMAC / anti-rollback version
-- Model versioning TLVs
-- Zephyr RTOS port
-- Arduino UNO R4 WiFi port
-- ESP32 reference port added ([`examples/esp32/`](examples/esp32/)) — needs on-hardware validation; Tachyon port next
+Planned work, in order, is in
+[docs/implementation-roadmap.md](docs/implementation-roadmap.md). Next: a
+Zephyr module, applying patches from a flash staging area, patch sizes for
+real fine-tunes, and a reference signature verifier. The ESP32 port in
+[`examples/esp32/`](examples/esp32/) is written against the ESP-IDF API but has
+not been run on a device.
 
 ---
 
@@ -200,20 +246,20 @@ without the metadata, before writing anything.
    target.tflite ─┤
                   ▼
            PatchGen (Python)
-           • byte-level diff
-           • RLE compression           flash slot A  [active model]
-           • CRC32 per chunk           flash slot B  [inactive]
+           • COPY/ADD records          flash slot A  [active model]
+           • RAW / RLE / LZ4 ADDs      flash slot B  [inactive]
            • metadata TLVs
+           • CRC-32 over the patch
                   │
                   │  OTA (serial / BLE / MQTT / …)
                   ▼
            TinyMLDelta Core (C)
-           • parse header + TLVs
+           • check the CRC-32, header and metadata
            • enforce guardrails
-           • copy A → B
-           • apply diff chunks → B
-           • verify CRC32
-           • atomic slot flip: B → active
+           • check the base digest (slot A)
+           • erase slot B, build it from the records
+           • check the target digest (slot B)
+           • flip the active slot to B
                   │
                   ▼
                          flash slot B  [new active model]
@@ -233,8 +279,9 @@ cd examples/posix
 ./setup.sh --run
 ```
 
-Runs the full flow — model generation → patch generation → simulated flash
-apply → verification — entirely on your Mac or Linux machine.
+Makes a patch from the committed models in `examples/modelgen/`, applies it to
+a simulated flash image and checks the result, on macOS or Linux.
+`./run_demo.sh --regen-models` makes new models first (needs TensorFlow).
 
 ### Option B — Arduino UNO Q + Modulino Thermo (HS3003)
 
@@ -250,10 +297,11 @@ python3 run_demo.py        # train → update → infer
 
 | Example | Platform | What it shows |
 |---------|----------|---------------|
-| [`examples/posix/`](examples/posix/README.md) | macOS / Linux | Full update flow, no hardware. Model gen → patch → simulated flash → verify. |
-| [`examples/UnoQ_TinyMLDeltaDemo/`](examples/UnoQ_TinyMLDeltaDemo/README.md) | Arduino UNO Q | Live temperature anomaly demo. Two variants: TFLite C API and Edge Impulse SDK. Train → patch → infer. |
+| [`examples/posix/`](examples/posix/README.md) | macOS / Linux | Full update flow, no hardware: patch → simulated flash → verify. |
+| [`examples/UnoQ_TinyMLDeltaDemo/`](examples/UnoQ_TinyMLDeltaDemo/README.md) | Arduino UNO Q | Live temperature anomaly demo, applying patches on the Linux side into RAM. Two variants: TFLite C API and Edge Impulse SDK. Train → patch → infer. |
 | [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md) | STM32L4 (SensorTile) | Applies patches in the chip's own flash, using a RAM copy of one 2 KiB page and A/B slots. The host writes the patch over SWD and compares the result byte for byte. |
-| [`examples/modelgen/`](examples/modelgen/README.md) | PC | Standalone TFLite model generator used by the POSIX demo. |
+| [`examples/esp32/`](examples/esp32/README.md) | ESP32 (ESP-IDF) | A port against the ESP-IDF partition API, with the active slot in NVS. Not yet run on a device. |
+| [`examples/modelgen/`](examples/modelgen/README.md) | PC | The POSIX demo's two models and the script that generated them. |
 
 ---
 
@@ -325,82 +373,31 @@ A varint is unsigned LEB128, at most 5 bytes.
 
 ```bash
 cd cli/
-./install.sh                    # creates .tinyenv + installs tensorflow
+./install.sh                    # creates .tinyenv, installs tflite and tensorflow
 source .tinyenv/bin/activate
 python3 tinymldelta_patchgen.py base.tflite target.tflite patch.tmd
 ```
+
+PatchGen itself needs only the `tflite` package, to derive the guardrail
+metadata; TensorFlow is for `examples/modelgen/make_models.py`.
 
 ---
 
 ## Directory layout
 
-```
-TinyMLDelta/
-├── cli/
-│   ├── install.sh                   Create .tinyenv + install CLI deps
-│   ├── requirements.txt             Python dependencies
-│   ├── tinymldelta_patchgen.py      PatchGen: diff engine, TLV writer, .tmd output
-│   └── tinymldelta_meta_compute.py  Optional: extract TFLite metadata for TLVs
-│
-├── examples/
-│   ├── posix/                       No-hardware simulation (macOS/Linux)
-│   │   ├── setup.sh                 Install deps + build
-│   │   ├── run_demo.sh              End-to-end: generate → patch → apply → verify
-│   │   ├── selftest.sh              `make test`: apply and reverse a patch, check the flip
-│   │   ├── README.md
-│   │   ├── demo_apply.c             POSIX patch applier
-│   │   ├── tinymldelta_ports_posix.c POSIX flash/marker/log port
-│   │   ├── flash_layout.h           Simulated A/B flash geometry
-│   │   ├── make_flash.py            Build flash.bin with A/B slots
-│   │   └── verify_flash.py          Confirm target model in flash after update
-│   │
-│   ├── stm32l4_sensortile/          STM32L4 bare-metal port (SensorTile), tested on hardware
-│   │   ├── src/tmd_port_stm32l4.c   Flash port: page cache, address check, slot marker
-│   │   ├── src/main.c               Boot, find the staged patch, apply it, report
-│   │   ├── tools/tmd_host.py        Provision / stage / run / verify over SWD
-│   │   └── README.md
-│   │
-│   ├── modelgen/
-│   │   ├── make_models.py           Generate base.tflite + target.tflite for demos
-│   │   └── README.md
-│   │
-│   └── UnoQ_TinyMLDeltaDemo/        Arduino UNO Q + Modulino Thermo (HS3003)
-│       ├── arduino/
-│       │   └── UnoQ_TinyMLDeltaDemo/
-│       │       └── UnoQ_TinyMLDeltaDemo.ino  STM32 sensor proxy sketch
-│       ├── common/                  Shared headers (both variants)
-│       │   ├── msgpack.h            MsgPack codec (header-only)
-│       │   ├── router_client.h      Arduino-router RPC client (header-only)
-│       │   └── tmd_port_memory.h    In-memory TinyMLDelta flash port
-│       ├── tflite/                  TFLite C API variant
-│       │   ├── demo_app.cpp         Demo app (TFLite C API inference)
-│       │   ├── Makefile
-│       │   └── deploy_service.sh    Push + build + manage via ADB
-│       ├── edgeimpulse/             Edge Impulse SDK variant
-│       │   ├── demo_app_ei.cpp      Demo app (EI run_classifier inference)
-│       │   ├── Makefile
-│       │   ├── deploy_service.sh    Push + build + manage via ADB
-│       │   ├── model-parameters/    EI-exported model metadata
-│       │   └── tflite-model/        EI-compiled TFLite model
-│       ├── make_model.py            Train autoencoder, generate patch.tmd
-│       ├── run_demo.py              Automated end-to-end demo runner
-│       ├── setup.sh                 One-time setup + deploy + flash
-│       └── README.md
-│
-├── runtime/
-│   ├── include/
-│   │   ├── tinymldelta.h            Public C API (tmd_apply_patch_from_memory)
-│   │   ├── tinymldelta_config.h     Build-time flags + firmware guardrail config
-│   │   ├── tinymldelta_internal.h   Wire format: tmd_hdr_t, tmd_chunk_hdr_t, TLVs
-│   │   └── tinymldelta_ports.h      Platform abstraction: flash, digest, slots
-│   └── src/
-│       └── tinymldelta_core.c       Platform-agnostic patch engine
-│
-├── CONTRIBUTING.md
-├── SECURITY.md
-├── LICENSE                          Apache-2.0
-└── README.md                        This file
-```
+| Path | What |
+|------|------|
+| `cli/` | PatchGen and the TFLite metadata helper |
+| `runtime/` | The C core: public headers in `include/` (`tinymldelta_ports.h` is the platform interface), the engine in `src/` |
+| `examples/posix/` | No-hardware demo on a simulated flash image |
+| `examples/modelgen/` | The demo's two models and the script that made them |
+| `examples/UnoQ_TinyMLDeltaDemo/` | Arduino UNO Q demo |
+| `examples/stm32l4_sensortile/` | STM32L4 bare-metal port and test firmware |
+| `examples/esp32/` | ESP-IDF port, not yet run on a device |
+| `examples/capability_envelope/`, `examples/io_schema/` | Reference code for two designs in `docs/` |
+| `tests/` | Test suites, lint, code-size budget, fuzz target and port-conformance program ([tests/README.md](tests/README.md)) |
+| `bench/` | Patch-size benchmarks |
+| `docs/` | Wire format, porting guide, security, roadmap, design notes and diagrams |
 
 ---
 
@@ -409,12 +406,12 @@ TinyMLDelta/
 Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 Areas of highest interest:
-- New MCU ports (Zephyr, ESP32, STM32 bare-metal, Tachyon): see
-  [docs/porting-guide.md](docs/porting-guide.md)
+- New MCU ports: see [docs/porting-guide.md](docs/porting-guide.md)
+- The Zephyr module (roadmap 4.1) and applying from a staging area (4.2)
+- Patch sizes for real fine-tunes (3.1), and update recipes that keep patches
+  small (5.2)
+- A reference signature verifier (4.7)
 - Edge Impulse frontend
-- SHA-256 / AES-CMAC signing pipeline
-- LZ4 or bsdiff compression backend
-- CI test harness for the POSIX demo
 
 ---
 

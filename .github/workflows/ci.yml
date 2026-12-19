@@ -157,8 +157,10 @@ jobs:
       - run: python -m pip install pytest
       - name: Sizes within tests/size/budget.txt
         run: tests/size/measure_size.sh --check
-      - name: Budget check tests
-        run: python -m pytest tests/python/test_size_budget.py -q
+      - name: Budget check tests and the README's footprint table
+        env:
+          README_FOOTPRINT_REQUIRED: "1"
+        run: python -m pytest tests/python/test_size_budget.py tests/python/test_readme_numbers.py -q -k "not patch_size"
 
   fuzz:
     name: Fuzz the apply entry point (libFuzzer, 60 s)

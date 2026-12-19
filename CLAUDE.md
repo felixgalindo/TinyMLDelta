@@ -48,7 +48,8 @@ Run the tests before and after a change, and report the counts.
   `docs/wire-format.md` for a wire-format change, or `docs/porting-guide.md`
   and `tests/conformance/` for a `tmd_ports_t` change.
 - Every number in a document must come from a committed script, with the
-  command next to it.
+  command next to it. `tests/python/test_readme_numbers.py` checks the
+  README's patch-size and footprint tables; update them when it fails.
 - Update the affected documentation and `CHANGELOG.md` in the same change.
 - One logical change per commit; short lower-case imperative subjects.
 
