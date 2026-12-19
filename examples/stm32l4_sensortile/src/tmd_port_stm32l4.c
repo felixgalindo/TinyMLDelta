@@ -2,9 +2,7 @@
  * @file tmd_port_stm32l4.c
  * @brief TinyMLDelta platform port for the STM32L476 (SensorTile, STM32L476JG).
  *
- * The TinyMLDelta core treats a slot like RAM: it writes chunks at arbitrary
- * offsets, with arbitrary lengths, over bytes it has already written. NOR flash
- * cannot do that. On the STM32L4 specifically:
+ * STM32L4 flash has three write rules:
  *
  *   - the smallest erasable unit is a 2 KiB page;
  *   - the smallest programmable unit is a 64-bit doubleword at an 8-byte
@@ -13,8 +11,12 @@
  *     with flash ECC a second write to the same doubleword can latch an
  *     uncorrectable ECC fault on later reads.
  *
- * So this port sits a single-page write-back cache between the core and the
- * hardware:
+ * The port reports a write block of 8 bytes (tmd_layout()). For a COPY/ADD
+ * patch the core then erases the inactive slot and writes it in whole,
+ * aligned doublewords, in increasing address order. Positional patches are
+ * different: the core writes their chunks at any offset and length, over
+ * bytes it has already written. To serve both, this port sits a single-page
+ * write-back cache between the core and the hardware:
  *
  *   flash_write() -> load page into RAM (if not cached) -> patch bytes in RAM
  *                    -> mark dirty. Nothing touches flash yet.
@@ -23,16 +25,15 @@
  *                    otherwise a direct memory read.
  *
  * That makes writes coherent: the core can read back exactly what it wrote.
+ * The cost is a second erase of each page in a COPY/ADD build: once when the
+ * core erases the slot, and once when the cache flushes the page.
  *
- * The journal is append-only: the core calls journal_write() once per chunk,
- * and erasing the journal page that often would be slow and wear the flash.
- * Records are appended until the page fills, and only then is it erased.
- *
- * Flash wear: journal_write() saves the cached page first, so the journal
- * never records a chunk before the chunk is in flash. The cost is one extra
- * erase of a slot page per chunk, e.g. about 34 erases for a 34-chunk patch,
- * and each page can be erased about 10,000 times. Build with
- * TMD_FEAT_JOURNAL=0 if the extra erases cost too much for your product.
+ * Power loss: the core writes the slot marker last (set_active_slot()), after
+ * the new slot is in flash and matches the target digest, so a reset at any
+ * point leaves a complete model active. One case is not handled: if power
+ * fails while the marker's doubleword is being programmed, its ECC bits may
+ * not match, and reading it raises an ECC NMI. See "Known limits" in the
+ * README.
  *
  * Address check: every erase and write must land inside the INACTIVE slot
  * (see region_ok()). The core never needs to write anywhere else, so a faulty
@@ -68,8 +69,8 @@ static const uint8_t *flash_ptr(uint32_t addr)
   return tmd_port_flash_ptr(addr);
 }
 
-/* Little-endian loads and stores, byte by byte, so no alignment is assumed
- * and no object is read through a pointer of another type. */
+/* Little-endian loads, byte by byte, so no alignment is assumed and no object
+ * is read through a pointer of another type. */
 static uint32_t get_le32(const uint8_t *p)
 {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -79,14 +80,6 @@ static uint32_t get_le32(const uint8_t *p)
 static uint64_t get_le64(const uint8_t *p)
 {
   return (uint64_t)get_le32(p) | ((uint64_t)get_le32(&p[4]) << 32);
-}
-
-static void put_le32(uint8_t *p, uint32_t v)
-{
-  p[0] = (uint8_t)v;
-  p[1] = (uint8_t)(v >> 8);
-  p[2] = (uint8_t)(v >> 16);
-  p[3] = (uint8_t)(v >> 24);
 }
 
 /* ==========================================================================
@@ -383,107 +376,6 @@ static bool port_set_active_slot(uint8_t idx)
 }
 
 /* ==========================================================================
- * Journal — append-only records
- * ==========================================================================
- * Record = 16 bytes (two doublewords):
- *   [0..3]   magic
- *   [4..7]   patch_id
- *   [8..11]  next_chunk_idx
- *   [12]     target_slot
- *   [13..15] pad (0xFF)
- *
- * The newest valid record wins. 2048/16 = 128 records fit before the page must
- * be erased. The core clears the journal after every successful patch, so the
- * page only fills during a patch with more than 128 chunks.
- */
-#define JRNL_REC_SZ   16u
-#define JRNL_RECS     (TMD_JOURNAL_BYTES / JRNL_REC_SZ)
-#define JRNL_NONE     JRNL_RECS        /* "no record" index */
-
-/* True if all n bytes at p are still erased (0xFF). */
-static bool is_erased(const uint8_t *p, uint32_t n)
-{
-  bool erased = true;
-
-  for (uint32_t i = 0u; erased && (i < n); i++) {
-    erased = (p[i] == 0xFFu);
-  }
-  return erased;
-}
-
-/* Number of record slots in use. The core's journal magic value is private to
- * tinymldelta_core.c, so the port does not test for it; the core validates the
- * magic after journal_read().
- *
- * A record slot counts as used if ANY of its 16 bytes was programmed. Looking
- * only at the first word would treat a half-written record as free, and the
- * next append would then program a doubleword that is not erased. */
-static uint32_t journal_used(void)
-{
-  const uint8_t *p = flash_ptr(TMD_JOURNAL_ADDR);
-  uint32_t used = 0u;
-
-  while ((used < JRNL_RECS) && (!is_erased(&p[used * JRNL_REC_SZ], JRNL_REC_SZ))) {
-    used++;
-  }
-  return used;
-}
-
-static bool port_journal_read(tmd_journal_t *out)
-{
-  uint32_t used = journal_used();
-  uint32_t newest = (used == 0u) ? JRNL_NONE : (used - 1u);
-
-  (void)memset(out, 0, sizeof *out);
-
-  if (newest != JRNL_NONE) {
-    const uint8_t *p = flash_ptr(TMD_JOURNAL_ADDR + (newest * JRNL_REC_SZ));
-
-    /* Power lost between the two doublewords of the newest record: it is
-     * torn, so report "no journal" rather than hand the core half a record. */
-    if ((!is_erased(p, 8u)) && (!is_erased(&p[8], 8u))) {
-      out->magic          = get_le32(p);
-      out->patch_id       = get_le32(&p[4]);
-      out->next_chunk_idx = get_le32(&p[8]);
-      out->target_slot    = p[12];
-    }
-  }
-  return true;
-}
-
-static bool port_journal_write(const tmd_journal_t *in)
-{
-  uint8_t rec[JRNL_REC_SZ];
-  uint32_t slot_i = journal_used();
-  bool ok = cache_flush();
-
-  if (ok && (slot_i >= JRNL_RECS)) {      /* page full — recycle it */
-    ok = erase_page(TMD_JOURNAL_ADDR);
-    slot_i = 0u;
-  }
-
-  if (ok) {
-    uint32_t addr = TMD_JOURNAL_ADDR + (slot_i * JRNL_REC_SZ);
-
-    (void)memset(rec, 0xFF, sizeof rec);
-    put_le32(rec,     in->magic);
-    put_le32(&rec[4], in->patch_id);
-    put_le32(&rec[8], in->next_chunk_idx);
-    rec[12] = in->target_slot;
-
-    for (uint32_t o = 0u; ok && (o < JRNL_REC_SZ); o += 8u) {
-      ok = program_dw(addr + o, get_le64(&rec[o]));
-    }
-  }
-  return ok;
-}
-
-static bool port_journal_clear(void)
-{
-  return cache_flush() && erase_page(TMD_JOURNAL_ADDR);
-}
-
-/* ==========================================================================
  * Port table
  * ========================================================================== */
 
@@ -498,11 +390,6 @@ const tmd_ports_t *tmd_ports(void)
 #endif
     .get_active_slot = port_get_active_slot,
     .set_active_slot = port_set_active_slot,
-#if TMD_FEAT_JOURNAL
-    .journal_read    = port_journal_read,
-    .journal_write   = port_journal_write,
-    .journal_clear   = port_journal_clear,
-#endif
 #if TMD_FEAT_LOG
     .log             = board_log,
 #endif
@@ -510,14 +397,17 @@ const tmd_ports_t *tmd_ports(void)
   return &ports;
 }
 
-/* The slot map the core works with. Addresses come from flash_layout.h. */
+/* The slot map the core works with. Addresses come from flash_layout.h.
+ * write_block = 8: the core hands COPY/ADD builds over in whole, aligned
+ * doublewords. The slots and TMD_SCRATCH_SZ are multiples of 8. */
 const tmd_layout_t *tmd_layout(void)
 {
   static const tmd_layout_t layout = {
-    .slotA     = { .addr = TMD_SLOT_A_ADDR, .size = TMD_SLOT_BYTES },
-    .slotB     = { .addr = TMD_SLOT_B_ADDR, .size = TMD_SLOT_BYTES },
-    .meta_addr = TMD_JOURNAL_ADDR,
-    .meta_size = TMD_JOURNAL_BYTES,
+    .slotA       = { .addr = TMD_SLOT_A_ADDR, .size = TMD_SLOT_BYTES },
+    .slotB       = { .addr = TMD_SLOT_B_ADDR, .size = TMD_SLOT_BYTES },
+    .meta_addr   = TMD_META_ADDR,
+    .meta_size   = TMD_META_BYTES,
+    .write_block = 8u,
   };
   return &layout;
 }

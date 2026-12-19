@@ -2,7 +2,7 @@
  * tmd_port_ram.h — RAM-backed TinyMLDelta port for the host C tests.
  *
  * Implements tmd_ports_t / tmd_layout_t over two heap-allocated slots and a
- * small journal area. Writes behave like RAM (any byte can be rewritten), so
+ * small reserved metadata area. Writes behave like RAM (any byte can be rewritten), so
  * this port cannot catch bugs that depend on real flash semantics; that is what
  * tmd_port_nor.h is for. Positional chunk patches overwrite bytes in place, so
  * their tests run here.
@@ -44,7 +44,7 @@
 // Virtual address layout (per tmd_mem_setup() call):
 //   [0            .. slot_size-1]   Slot A  (base model, read)
 //   [slot_size    .. 2*slot_size-1] Slot B  (receives patched model)
-//   [2*slot_size  .. +meta_size-1]  Journal
+//   [2*slot_size  .. +meta_size-1]  Reserved metadata (not used by the core)
 // =============================================================================
 
 static uint8_t* g_slot_a = nullptr;
@@ -163,27 +163,6 @@ static bool g_set_active(uint8_t idx) {
 }
 
 // =============================================================================
-// Journal
-// =============================================================================
-
-#if TMD_FEAT_JOURNAL
-static bool g_journal_read(tmd_journal_t* out) {
-  if (!out) return false;
-  memcpy(out, g_meta, sizeof(*out));
-  return true;
-}
-static bool g_journal_write(const tmd_journal_t* in) {
-  if (!in) return false;
-  memcpy(g_meta, in, sizeof(*in));
-  return true;
-}
-static bool g_journal_clear(void) {
-  memset(g_meta, 0x00, sizeof(tmd_journal_t));
-  return true;
-}
-#endif
-
-// =============================================================================
 // Logging
 // =============================================================================
 
@@ -211,11 +190,6 @@ static const tmd_ports_t g_ports = {
 #endif
     .get_active_slot = g_get_active,
     .set_active_slot = g_set_active,
-#if TMD_FEAT_JOURNAL
-    .journal_read = g_journal_read,
-    .journal_write = g_journal_write,
-    .journal_clear = g_journal_clear,
-#endif
 #if TMD_FEAT_LOG
     .log = g_tmd_log,
 #endif

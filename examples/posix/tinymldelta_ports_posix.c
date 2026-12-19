@@ -22,11 +22,6 @@
  *      currently active. The TinyMLDelta runtime uses this to determine
  *      the "source" slot (A or B) and which slot to patch into.
  *
- *  - Journal (optional)
- *      When TMD_FEAT_JOURNAL is enabled, a small tmd_journal_t structure is
- *      stored at g_layout.meta_addr within flash.bin. This allows recovery
- *      of partially-applied patches after a reset or power loss.
- *
  * This POSIX port is purely for demos and tests; real MCU ports should
  * enforce flash geometry, erase block sizes, alignment rules, and wear
  * leveling as required by the underlying hardware.
@@ -225,64 +220,6 @@ static bool posix_set_active_slot(uint8_t idx) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Journal support (optional)                                                 */
-/* -------------------------------------------------------------------------- */
-
-#if TMD_FEAT_JOURNAL
-/**
- * @brief Read the TinyMLDelta journal structure from flash.
- *
- * The journal location is defined by g_layout.meta_addr. On a short read,
- * the output structure is zeroed and true is still returned so the caller
- * can treat it as "no journal present".
- */
-static bool posix_journal_read(tmd_journal_t* out) {
-  if (!out) {
-    return false;
-  }
-  if (ensure_flash_open() != 0) {
-    return false;
-  }
-  if (fseek(g_flash_fp, (long)g_layout.meta_addr, SEEK_SET) != 0) {
-    return false;
-  }
-  if (fread(out, 1, sizeof(*out), g_flash_fp) != sizeof(*out)) {
-    memset(out, 0, sizeof(*out));
-  }
-  return true;
-}
-
-/**
- * @brief Write the TinyMLDelta journal structure to flash.
- */
-static bool posix_journal_write(const tmd_journal_t* in) {
-  if (!in) {
-    return false;
-  }
-  if (ensure_flash_open() != 0) {
-    return false;
-  }
-  if (fseek(g_flash_fp, (long)g_layout.meta_addr, SEEK_SET) != 0) {
-    return false;
-  }
-  if (fwrite(in, 1, sizeof(*in), g_flash_fp) != sizeof(*in)) {
-    return false;
-  }
-  fflush(g_flash_fp);
-  return true;
-}
-
-/**
- * @brief Clear the journal by writing a zeroed tmd_journal_t.
- */
-static bool posix_journal_clear(void) {
-  tmd_journal_t zero;
-  memset(&zero, 0, sizeof(zero));
-  return posix_journal_write(&zero);
-}
-#endif /* TMD_FEAT_JOURNAL */
-
-/* -------------------------------------------------------------------------- */
 /* Logging (optional)                                                         */
 /* -------------------------------------------------------------------------- */
 
@@ -326,11 +263,6 @@ static tmd_ports_t g_ports = {
 #endif
   .get_active_slot = posix_get_active_slot,
   .set_active_slot = posix_set_active_slot,
-#if TMD_FEAT_JOURNAL
-  .journal_read  = posix_journal_read,
-  .journal_write = posix_journal_write,
-  .journal_clear = posix_journal_clear,
-#endif
 #if TMD_FEAT_LOG
   .log = posix_log,
 #endif
@@ -344,7 +276,7 @@ const tmd_ports_t* tmd_ports(void) {
 }
 
 /**
- * @brief Return the flash layout in use (slots, meta region).
+ * @brief Return the flash layout in use (slots and write-block size).
  */
 const tmd_layout_t* tmd_layout(void) {
   return &g_layout;

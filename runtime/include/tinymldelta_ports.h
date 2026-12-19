@@ -13,7 +13,6 @@
  *   - Flash read/erase/write primitives
  *   - Integrity functions (CRC32, SHA-256, CMAC) depending on config
  *   - A/B slot selection (active/inactive)
- *   - Crash-safe journal access
  *   - Optional logging
  *
  * This design keeps the TinyMLDelta core 100% platform-agnostic.
@@ -57,7 +56,7 @@ typedef struct {
  * Platforms define:
  *   - slotA: location + size
  *   - slotB: location + size
- *   - meta_addr/meta_size: region reserved for journaling or metadata pages
+ *   - meta_addr/meta_size: a reserved region; the core does not use it
  *   - write_block: the flash's write-block size
  *
  * The core uses these values to copy slots atomically and safely.
@@ -65,8 +64,8 @@ typedef struct {
 typedef struct {
   tmd_slot_t slotA;     /**< Primary model slot */
   tmd_slot_t slotB;     /**< Secondary model slot */
-  uint32_t meta_addr; /**< Flash region used for journaling */
-  uint32_t meta_size; /**< Journal size in bytes */
+  uint32_t meta_addr; /**< Reserved; not used by the core */
+  uint32_t meta_size; /**< Reserved; not used by the core */
   uint32_t write_block; /**< Smallest unit the flash programs, in bytes: 1 for
                              byte-writable storage, 4 on nRF52, 8 on STM32L4.
                              0 means 1. It must divide TMD_SCRATCH_SZ and both
@@ -75,20 +74,13 @@ typedef struct {
 } tmd_layout_t;
 
 /* --------------------------------------------------------------------------
- * Journal structure
+ * Journal structure (reserved)
  * --------------------------------------------------------------------------
- * The journal stores progress during patching so updates are crash-resistant.
- *
- * Fields:
- *   magic          - Identifies journal validity ('TMDP')
- *   patch_id       - Optional: ID of patch being applied
- *   next_chunk_idx - Which diff chunk still needs to be applied
- *   target_slot    - Which slot is being written (0 or 1)
- *
- * After a reboot mid-update, the core resumes from next_chunk_idx.
+ * Used only by the journal_* hooks below, which the core does not call. They
+ * are kept for resuming an apply from staged storage (roadmap 4.2).
  */
 typedef struct {
-  uint32_t magic;          /**< Must match TMD_JOURNAL_MAGIC */
+  uint32_t magic;          /**< Identifies a valid journal */
   uint32_t patch_id;       /**< Optional patch identifier */
   uint32_t next_chunk_idx; /**< Next unapplied chunk index */
   uint8_t target_slot;    /**< Destination slot (0=A, 1=B) */
@@ -162,16 +154,13 @@ typedef struct {
   bool (*set_active_slot)(uint8_t idx);
       /**< Atomically commit slot A/B selection. Called AFTER a successful patch. */
 
-  /* -------------------- Crash-safe journal -------------------- */
+  /* -------------------- Journal (reserved) -------------------- */
 #if TMD_FEAT_JOURNAL
   bool (*journal_read)(tmd_journal_t* out);
-      /**< Load journal state from flash (may be all zero if no journal). */
-
   bool (*journal_write)(const tmd_journal_t* in);
-      /**< Store updated journal state during patch application. */
-
   bool (*journal_clear)(void);
-      /**< Clear journal after a successful update. */
+      /**< Not called by the core; reserved for resuming a staged apply
+           (roadmap 4.2). TMD_FEAT_JOURNAL defaults to 0. */
 #endif
 
   /* -------------------- Optional logging -------------------- */
@@ -191,9 +180,10 @@ typedef struct {
 const tmd_ports_t* tmd_ports(void);
 
 /* --------------------------------------------------------------------------
- * Returns flash layout containing slot addresses and journal location.
+ * Returns the flash layout: slot addresses and sizes, and the write-block size.
  *
- * Defined per platform so the core knows where slotA, slotB, and meta regions live.
+ * Defined per platform so the core knows where the slots live and how the
+ * flash is written.
  * -------------------------------------------------------------------------- */
 const tmd_layout_t* tmd_layout(void);
 

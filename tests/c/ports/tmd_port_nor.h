@@ -17,9 +17,6 @@
  * The simulator counts erases and program calls per sector, and can make the
  * Nth erase or program call fail (fault injection).
  *
- * The journal hooks are backed by RAM, not by simulated flash, because the
- * journal is being removed from the core (roadmap 1.6).
- *
  * Usage:
  *   #include "tmd_port_nor.h"
  *   tmd_nor_config cfg;  cfg.slot_size = ...;  cfg.write_block = 8;
@@ -72,9 +69,6 @@ static std::vector<uint8_t> g_nor_mem;
 static std::vector<uint8_t> g_nor_programmed; /* one flag per write block */
 static uint8_t g_nor_active = 0;
 static tmd_layout_t g_nor_layout = {};
-#if TMD_FEAT_JOURNAL
-static tmd_journal_t g_nor_journal;
-#endif
 
 static uint32_t tmd_nor_device_size() { return 2u * g_nor_cfg.slot_size; }
 
@@ -105,9 +99,6 @@ static void tmd_nor_setup(const tmd_nor_config& cfg, const uint8_t* base, size_t
   g_nor_stats.erases.assign(dev / cfg.sector_size, 0);
   g_nor_stats.programs.assign(dev / cfg.sector_size, 0);
   g_nor_active = 0;
-#if TMD_FEAT_JOURNAL
-  memset(&g_nor_journal, 0, sizeof(g_nor_journal));
-#endif
 
   if (base) tmd_nor_preprogram(0, base, base_len);
   if (old) tmd_nor_preprogram(cfg.slot_size, old, old_len);
@@ -206,7 +197,7 @@ static uint32_t g_nor_crc32(const void* buf, size_t len) {
 #endif
 
 // =============================================================================
-// Slot marker and journal
+// Slot marker
 // =============================================================================
 
 static uint8_t g_nor_get_active(void) { return g_nor_active; }
@@ -214,23 +205,6 @@ static bool g_nor_set_active(uint8_t idx) {
   g_nor_active = idx;
   return true;
 }
-
-#if TMD_FEAT_JOURNAL
-static bool g_nor_journal_read(tmd_journal_t* out) {
-  if (!out) return false;
-  *out = g_nor_journal;
-  return true;
-}
-static bool g_nor_journal_write(const tmd_journal_t* in) {
-  if (!in) return false;
-  g_nor_journal = *in;
-  return true;
-}
-static bool g_nor_journal_clear(void) {
-  memset(&g_nor_journal, 0, sizeof(g_nor_journal));
-  return true;
-}
-#endif
 
 #if TMD_FEAT_LOG
 static void g_nor_log(const char* fmt, ...) {
@@ -255,11 +229,6 @@ static const tmd_ports_t g_nor_ports = {
 #endif
     .get_active_slot = g_nor_get_active,
     .set_active_slot = g_nor_set_active,
-#if TMD_FEAT_JOURNAL
-    .journal_read = g_nor_journal_read,
-    .journal_write = g_nor_journal_write,
-    .journal_clear = g_nor_journal_clear,
-#endif
 #if TMD_FEAT_LOG
     .log = g_nor_log,
 #endif

@@ -10,7 +10,7 @@
  *   • Integrity algorithms (CRC32, SHA-256, CMAC)
  *   • Compression options (RLE, optional LZ4Tiny)
  *   • Flash geometry (scratch buffer, alignments, sector size)
- *   • Journal/logging enable flags
+ *   • Logging and the reserved journal hooks
  *   • Firmware-side guardrail limits (arena size, ABI version, op-set hash)
  *
  * MCU ports may override any value below at compile time (e.g., via
@@ -124,15 +124,19 @@
  *  Journal & Diagnostics
  * --------------------------------------------------------------------------
  *
- * Journaling enables crash-safe model updates. The journal tracks:
- *   • which patch is being applied
- *   • the next chunk index
- *   • which slot is the target
+ * Power-loss recovery needs no journal: the core never writes the active
+ * slot, and flips to the new one only after the target digest check passes.
+ * If power fails during a build, the active slot is intact and the same patch
+ * can be applied again from the start.
+ *
+ * TMD_FEAT_JOURNAL adds the journal_* hooks to tmd_ports_t. The core does not
+ * call them; they are reserved for resuming an apply from staged storage
+ * (roadmap 4.2). Leave it 0.
  *
  * Logging is optional; useful for debugging or POSIX simulations.
  */
 #ifndef TMD_FEAT_JOURNAL
-#define TMD_FEAT_JOURNAL 1
+#define TMD_FEAT_JOURNAL 0
 #endif
 #ifndef TMD_FEAT_LOG
 #define TMD_FEAT_LOG 1

@@ -23,8 +23,6 @@
   } while (0)
 #endif
 
-#define TMD_JOURNAL_MAGIC 0x544D4450u /* 'TMDP' */
-
 /**
  * @brief True when [off, off + len) lies within [0, size).
  *
@@ -613,30 +611,13 @@ static tmd_status_t tmd_copy_slot(const tmd_ports_t* P, const tmd_slot_t* src,
 static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
                                      size_t patch_len, const tmd_hdr_t* hdr, size_t off,
                                      const tmd_slot_t* slot_src,
-                                     const tmd_slot_t* slot_dst, uint8_t inactive) {
+                                     const tmd_slot_t* slot_dst) {
   /* Copy active slot to inactive slot. */
   tmd_status_t st = tmd_copy_slot(P, slot_src, slot_dst);
   if (st != TMD_STATUS_OK) {
     TMD_LOG("TinyMLDelta: tmd_copy_slot failed (%d)\n", (int)st);
     return st;
   }
-
-#if TMD_FEAT_JOURNAL
-  tmd_journal_t j = {0};
-  if (!P->journal_read(&j) || j.magic != TMD_JOURNAL_MAGIC) {
-    memset(&j, 0, sizeof(j));
-    j.magic = TMD_JOURNAL_MAGIC;
-    j.patch_id = 0; /* local-only; could be derived from header digest */
-    j.next_chunk_idx = 0;
-    j.target_slot = inactive;
-    TMD_LOG("TinyMLDelta: journal init (target_slot=%u)\n", (unsigned)inactive);
-  } else {
-    TMD_LOG("TinyMLDelta: journal resume (next_chunk=%lu target_slot=%u)\n",
-            (unsigned long)j.next_chunk_idx, (unsigned)j.target_slot);
-  }
-#else
-  (void)inactive;
-#endif
 
 #if TMD_FEAT_RLE
   uint8_t scratch[TMD_SCRATCH_SZ];
@@ -758,17 +739,7 @@ static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
       TMD_LOG("TinyMLDelta: unsupported encoding %u\n", (unsigned)ch->enc);
       return TMD_STATUS_ERR_UNSUPPORTED;
     }
-
-#if TMD_FEAT_JOURNAL
-    j.next_chunk_idx = idx + 1;
-    P->journal_write(&j);
-#endif
   }
-
-#if TMD_FEAT_JOURNAL
-  TMD_LOG("TinyMLDelta: clearing journal\n");
-  P->journal_clear();
-#endif
 
   return TMD_STATUS_OK;
 }
@@ -908,7 +879,7 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
     return TMD_STATUS_ERR_UNSUPPORTED;
 #endif
   } else {
-    st = tmd_apply_chunks(P, patch, patch_len, hdr, off, slot_src, slot_dst, inactive);
+    st = tmd_apply_chunks(P, patch, patch_len, hdr, off, slot_src, slot_dst);
   }
   if (st != TMD_STATUS_OK) {
     TMD_LOG("TinyMLDelta: building slot %u failed (%d)\n", (unsigned)inactive, (int)st);

@@ -4,7 +4,7 @@
  *
  * Implements the tmd_ports_t / tmd_layout_t HAL against ESP-IDF:
  *   - flash via the partition API (esp_partition_*) on a custom data partition
- *   - A/B slots + journal as offsets WITHIN that partition
+ *   - A/B slots as offsets WITHIN that partition
  *   - active-slot index persisted in NVS
  *   - CRC-32 in software (zlib-compatible, matches PatchGen's digests)
  *
@@ -13,10 +13,9 @@
  * alignment, NVS init) before production use.
  *
  * SETUP (see README.md):
- *   1. Add a custom data partition named "tmd_models" sized >= 2*SLOT + 4 KiB
+ *   1. Add a custom data partition named "tmd_models" sized >= 2*SLOT
  *      (see partitions.csv).
- *   2. Slots and journal must be 4 KiB-sector aligned (they are with the
- *      defaults below).
+ *   2. Slots must be 4 KiB-sector aligned (they are with the defaults below).
  *   3. Call tmd_esp32_init() once at startup, then tmd_apply_patch_from_memory().
  *
  * License: Apache-2.0
@@ -29,16 +28,12 @@
 #include "esp_log.h"
 
 #include "tinymldelta_ports.h"
-#include "tinymldelta_internal.h"   /* tmd_journal_t, magic */
 
 #define TAG "tinymldelta"
 
 /* ---- Geometry (4 KiB-aligned). Override with -D at build time. ----------- */
 #ifndef TMD_ESP32_SLOT_BYTES
 #define TMD_ESP32_SLOT_BYTES   (256u * 1024u)   /* per A/B slot */
-#endif
-#ifndef TMD_ESP32_META_BYTES
-#define TMD_ESP32_META_BYTES   (4u * 1024u)     /* journal: one sector */
 #endif
 #define TMD_ESP32_SECTOR       (4u * 1024u)
 
@@ -47,8 +42,9 @@ static const esp_partition_t* g_part = NULL;     /* "tmd_models" partition */
 static tmd_layout_t g_layout = {
     .slotA     = { .addr = 0u,                       .size = TMD_ESP32_SLOT_BYTES },
     .slotB     = { .addr = TMD_ESP32_SLOT_BYTES,     .size = TMD_ESP32_SLOT_BYTES },
-    .meta_addr = 2u * TMD_ESP32_SLOT_BYTES,
-    .meta_size = TMD_ESP32_META_BYTES,
+    /* SPI flash takes writes of any length. On an encrypted partition ESP-IDF
+     * writes in 16-byte units: set this to 16 there. */
+    .write_block = 1u,
 };
 
 /* ---- Flash primitives (partition-relative offsets) ----------------------- */
@@ -71,6 +67,7 @@ static bool esp32_flash_erase(uint32_t addr, uint32_t len) {
 
 /* ---- CRC-32 (software, zlib-compatible — matches PatchGen) ---------------- */
 
+#if TMD_FEAT_CRC32
 static uint32_t crc32_sw(const void* buf, size_t len) {
   const uint8_t* p = (const uint8_t*)buf;
   uint32_t crc = 0xFFFFFFFFu;
@@ -81,6 +78,7 @@ static uint32_t crc32_sw(const void* buf, size_t len) {
   }
   return crc ^ 0xFFFFFFFFu;
 }
+#endif
 
 /* ---- Active-slot index in NVS -------------------------------------------- */
 
@@ -103,24 +101,10 @@ static bool esp32_set_active_slot(uint8_t idx) {
   return ok;
 }
 
-/* ---- Journal (in the meta region) ---------------------------------------- */
+/* ---- Logging (TMD_FEAT_LOG=1) -------------------------------------------- */
 
-static bool esp32_journal_read(tmd_journal_t* out) {
-  return esp32_flash_read(g_layout.meta_addr, out, sizeof(*out));
-}
-
-static bool esp32_journal_write(const tmd_journal_t* in) {
-  if (!esp32_flash_erase(g_layout.meta_addr, sizeof(*in))) return false;
-  return esp32_flash_write(g_layout.meta_addr, in, sizeof(*in));
-}
-
-static bool esp32_journal_clear(void) {
-  tmd_journal_t zero;
-  memset(&zero, 0, sizeof(zero));
-  return esp32_journal_write(&zero);
-}
-
-/* ---- Logging ------------------------------------------------------------- */
+#if TMD_FEAT_LOG
+#include <stdarg.h>
 
 static void esp32_log(const char* fmt, ...) {
   va_list ap;
@@ -128,6 +112,7 @@ static void esp32_log(const char* fmt, ...) {
   esp_log_writev(ESP_LOG_INFO, TAG, fmt, ap);
   va_end(ap);
 }
+#endif
 
 /* ---- Ports table --------------------------------------------------------- */
 
@@ -135,13 +120,14 @@ static tmd_ports_t g_ports = {
     .flash_erase     = esp32_flash_erase,
     .flash_write     = esp32_flash_write,
     .flash_read      = esp32_flash_read,
+#if TMD_FEAT_CRC32
     .crc32           = crc32_sw,
+#endif
     .get_active_slot = esp32_get_active_slot,
     .set_active_slot = esp32_set_active_slot,
-    .journal_read    = esp32_journal_read,
-    .journal_write   = esp32_journal_write,
-    .journal_clear   = esp32_journal_clear,
+#if TMD_FEAT_LOG
     .log             = esp32_log,
+#endif
 };
 
 const tmd_ports_t*  tmd_ports(void)  { return &g_ports;  }
@@ -165,9 +151,9 @@ bool tmd_esp32_init(void) {
     ESP_LOGE(TAG, "partition 'tmd_models' not found");
     return false;
   }
-  if (g_part->size < 2u * TMD_ESP32_SLOT_BYTES + TMD_ESP32_META_BYTES) {
+  if (g_part->size < 2u * TMD_ESP32_SLOT_BYTES) {
     ESP_LOGE(TAG, "partition too small: %u < %u", (unsigned)g_part->size,
-             (unsigned)(2u * TMD_ESP32_SLOT_BYTES + TMD_ESP32_META_BYTES));
+             (unsigned)(2u * TMD_ESP32_SLOT_BYTES));
     return false;
   }
   return true;
