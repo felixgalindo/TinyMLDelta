@@ -28,7 +28,7 @@ tests/run_all.sh                    # every test suite; honours CC, CXX, MAKE, P
 SAN=1 tests/run_all.sh              # C tests under ASan and UBSan
 tests/lint/run_lint.sh              # format check, ruff, mypy, clang-tidy, cppcheck
 tests/size/measure_size.sh --check  # core size on Cortex-M4 against tests/size/budget.txt
-tests/fuzz/run_fuzz.sh 60           # fuzz the apply entry point (clang with libFuzzer)
+tests/fuzz/run_fuzz.sh 60           # fuzz the apply entry points (clang with libFuzzer)
 ```
 
 Run the tests before and after a change, and report the counts.

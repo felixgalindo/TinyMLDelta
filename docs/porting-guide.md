@@ -24,7 +24,7 @@ Two functions, which the core calls at the start of every apply:
 
 ### Layout (`tmd_layout_t`)
 
-![Flash holds two model slots and the slot marker; RAM holds the patch and a scratch buffer during an apply](diagrams/flash-layout.drawio.svg)
+![Flash holds two model slots, the slot marker and, optionally, the staged patch; RAM holds the patch or a read buffer, and a scratch buffer, during an apply](diagrams/flash-layout.drawio.svg)
 
 | Field | Rule |
 |---|---|
@@ -75,6 +75,34 @@ Set only those your build enables: `verify_patch` with
 hooks with their features, and `log` with `TMD_FEAT_LOG`. The `journal_*`
 hooks are reserved and not called.
 
+## Where the patch comes from
+
+The patch is not part of the port, but every device needs somewhere to keep
+it while it applies. `tinymldelta.h` has two entry points:
+
+| Entry point | Where the patch is | What it applies |
+|---|---|---|
+| `tmd_apply_patch_from_memory(patch, len)` | RAM, or memory-mapped flash | COPY/ADD; positional with `TMD_FEAT_LEGACY_CHUNKS`; signed patches with `TMD_FEAT_VERIFY_SIG` |
+| `tmd_apply(&src)` | anywhere `src.read()` can read: a flash partition that is not memory-mapped, external flash, a file | COPY/ADD |
+
+`read(ctx, off, dst, len)` copies up to `len` bytes of the patch, from byte
+`off` on, and returns how many it copied, or 0 if the read failed; the apply
+then returns `TMD_STATUS_ERR_FLASH`. It may return fewer bytes than asked,
+for example at a page boundary: the core asks again for the rest. The core
+asks only for bytes within the patch, through a `TMD_READ_SZ` buffer (64 B by
+default), and reads the patch about twice: the whole of it for the CRC, then
+the metadata and records as it builds. The patch must not change during the
+apply. `examples/posix/demo_apply.c` reads its patch from a file this way.
+
+With `TMD_FEAT_VERIFY_SIG`, `tmd_apply()` refuses every patch with
+`TMD_STATUS_ERR_SIGNATURE`, because `verify_patch()` takes the patch in
+memory; a verifier that reads through `src` comes with roadmap 4.7.
+
+A transport that delivers the patch in order, such as BLE or LoRaWAN
+fragments, writes it into the staging area and then calls `tmd_apply()`. The
+core cannot apply a patch while it arrives: it checks the CRC of the whole
+patch before it erases anything.
+
 ## Build settings that concern a port
 
 | Setting | Default | When to change it |
@@ -82,6 +110,7 @@ hooks are reserved and not called.
 | `TMD_FEAT_LZ4TINY` | 0 | 1 to apply LZ4 payloads (PatchGen `--lz4`); costs a 4 KiB static window. |
 | `TMD_FEAT_LEGACY_CHUNKS` | 0 | 1 only on RAM-like storage that can rewrite bytes in place, to apply positional patches. |
 | `TMD_SCRATCH_SZ` | 1024 | The write block must divide it. |
+| `TMD_READ_SZ` | 64 | Larger, for fewer `read()` calls when `tmd_apply()` reads from slow storage. |
 | `TMD_REQUIRE_META` | 0 | Name the metadata tags a patch must carry, so the guardrails cannot be skipped. |
 | `TMD_FIRMWARE_ARENA_BYTES`, `TMD_FIRMWARE_TFLM_ABI` | see `tinymldelta_config.h` | Your application's tensor arena and TFLite schema version. |
 

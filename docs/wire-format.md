@@ -110,6 +110,12 @@ Statuses are `TMD_STATUS_*`. The slot marker changes only at step 10. A core
 built without CRC32 (`TMD_NO_CHECK`, for testing) skips the whole-patch CRC and
 both digests.
 
+`tmd_apply()` reads the patch through a callback instead of from memory. A
+read that fails returns `ERR_FLASH` at whatever step it happens. It applies
+COPY/ADD patches only, so a positional patch returns `ERR_UNSUPPORTED` at step
+1, and in a build with `TMD_FEAT_VERIFY_SIG` step 4 returns `ERR_SIGNATURE`,
+because the port's `verify_patch()` takes the patch in memory.
+
 The Python reference applier (`tests/python/applier.py`) checks the patch in
 the same order. It checks the metadata's framing as the core does, and leaves
 out the signature, the guardrail comparisons and slot sizes, which belong to

@@ -63,8 +63,9 @@ CI uses; other compilers give somewhat different sizes. CI checks this table
 | logging on | 2,540 B | 1,963 B | 0 B | `-DTMD_FEAT_LOG=1` |
 
 The static RAM with LZ4 is the decoder's window. During an apply the core
-also uses stack, including a `TMD_SCRATCH_SZ` buffer (1,024 B by default);
-peak stack is not measured yet (roadmap 3.4).
+also uses stack, including a `TMD_SCRATCH_SZ` buffer (1,024 B by default) and
+a `TMD_READ_SZ` patch read buffer (64 B by default); peak stack is not
+measured yet (roadmap 3.4).
 
 ### Arduino UNO Q — live temperature anomaly demo
 
@@ -119,9 +120,11 @@ What it does not do:
   twice, no write block is programmed twice, and the running model's sectors
   are never touched (`tests/c/run_core_tests.sh`).
 - **Save storage.** The device needs two model slots, each as large as the
-  largest model, and the slot marker. The whole patch must also be in RAM
-  while it applies, because `tmd_apply_patch_from_memory()` reads it from
-  memory; applying from a flash staging area is roadmap 4.2.
+  largest model, the slot marker, and somewhere to keep the patch while it
+  applies: RAM or memory-mapped flash for `tmd_apply_patch_from_memory()`, or
+  any storage `tmd_apply()` can read through a callback, such as a flash
+  partition or a file ([Applying a patch on the
+  device](#applying-a-patch-on-the-device)).
 - **Help when most of the model changes.** A patch is small only when most of
   the model's bytes stay the same. A retrain that changes most weights, or a
   new quantization, changes most bytes, and the patch approaches the model's
@@ -140,6 +143,11 @@ What it does not do:
 - CRC-32 over the whole patch, checked before anything is written, plus base
   and target digests
 - A/B slot atomic updates
+- Applying a patch from RAM (`tmd_apply_patch_from_memory()`) or from storage
+  the core reads through a callback, a `TMD_READ_SZ` buffer at a time
+  (`tmd_apply()`). The C tests apply every COPY/ADD case both ways, with the
+  callback returning as little as one byte a read; the POSIX demo reads its
+  patch from a file this way.
 - Power-loss safety: the running model's slot is never written, the slot flips
   only after the new one passes the target digest check (skipped only by
   `TMD_NO_CHECK` builds and by patches with no digest), and an interrupted
@@ -204,8 +212,8 @@ for the threat model and the recommended industry-standard stack.
 
 Planned work, in order, is in
 [docs/implementation-roadmap.md](docs/implementation-roadmap.md). Next: a
-Zephyr module, applying patches from a flash staging area, patch sizes for
-real fine-tunes, and a reference signature verifier. The ESP32 port in
+Zephyr module, staging patches over BLE and LoRaWAN, patch sizes for real
+fine-tunes, and a reference signature verifier. The ESP32 port in
 [`examples/esp32/`](examples/esp32/) is written against the ESP-IDF API but has
 not been run on a device.
 
@@ -253,6 +261,26 @@ check before the build has passed:
 
 **PatchGen** is stateless and runs off-target (laptop, CI server).
 **TinyMLDelta Core** is platform-agnostic C that lives in your firmware.
+
+### Applying a patch on the device
+
+The application gets the patch to the device, over any transport, and calls
+one of two functions in `runtime/include/tinymldelta.h`:
+
+```c
+/* The patch is in RAM, or in memory-mapped flash. */
+tmd_status_t st = tmd_apply_patch_from_memory(patch, patch_len);
+
+/* The patch is anywhere a callback can read: a flash partition, external
+ * flash, a file. The core reads it in pieces. */
+tmd_patch_src_t src = {read_patch, ctx, patch_len};
+tmd_status_t st = tmd_apply(&src);
+```
+
+`tmd_apply()` applies COPY/ADD patches; positional and signed patches need the
+patch in memory. `examples/posix/demo_apply.c` reads its patch from a file
+through `tmd_apply()`, and the porting guide describes the callback
+([docs/porting-guide.md](docs/porting-guide.md#where-the-patch-comes-from)).
 
 ---
 
@@ -397,7 +425,7 @@ Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 Areas of highest interest:
 - New MCU ports: see [docs/porting-guide.md](docs/porting-guide.md)
-- The Zephyr module (roadmap 4.1) and applying from a staging area (4.2)
+- The Zephyr module (roadmap 4.1) and staging patches over BLE and LoRaWAN (4.3)
 - Patch sizes for real fine-tunes (3.1), and update recipes that keep patches
   small (5.2)
 - A reference signature verifier (4.7)

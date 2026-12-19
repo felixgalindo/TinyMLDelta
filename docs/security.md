@@ -41,6 +41,12 @@ TMD_FEAT_VERIFY_SIG = 0   -> integrity only (CRC32 + base digest)
 TMD_FEAT_VERIFY_SIG = 1   -> require P->verify_patch() to pass (fail-closed)
 ```
 
+`verify_patch()` takes the patch in memory, so in a build with
+`TMD_FEAT_VERIFY_SIG`, `tmd_apply()`, which reads the patch through a
+callback, refuses every patch with `TMD_STATUS_ERR_SIGNATURE`. Apply signed
+patches with `tmd_apply_patch_from_memory()`. A verifier that reads through
+the callback is part of roadmap 4.7.
+
 ## Threat model
 
 An untrusted OTA channel (BLE/LoRa/Wi-Fi/cellular) that can intercept, modify, or

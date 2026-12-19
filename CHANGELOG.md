@@ -9,6 +9,23 @@ and releases will be tagged with a stated wire-format compatibility policy
 
 ### Added
 
+- `tmd_apply()` and `tmd_patch_src_t` (roadmap 4.2): the core reads the patch
+  through a callback, a `TMD_READ_SZ` (default 64 B) buffer at a time, so a
+  patch can be applied from a flash partition or a file without holding it in
+  RAM. The callback may return fewer bytes than asked; 0 is a failed read
+  (`TMD_STATUS_ERR_FLASH`). `tmd_apply_patch_from_memory()` is now a wrapper.
+  `tmd_apply()` applies COPY/ADD patches only, and with `TMD_FEAT_VERIFY_SIG`
+  refuses every patch, because `verify_patch()` takes the patch in memory. The
+  POSIX demo applies its patch from the file this way.
+- Tests for it. The C integration tests apply every COPY/ADD case, the crafted
+  rejections, a guardrail and an update sequence from a source that returns
+  pieces of 1, 7 and 1,025 bytes; fail a read in the header, the CRC pass and
+  the build, then apply the patch again; and build the core with a 7-byte
+  read buffer and with signature verification. The harness checks that every
+  read lies within the patch. The fuzz target applies an input both ways
+  (option bit 3) and requires the same status and slot bytes. Unit tests
+  cover the reader.
+
 - Implementation roadmap rewritten as milestones M0–M6 (`docs/implementation-roadmap.md`).
 - Lint and static analysis: ruff, mypy, clang-tidy and cppcheck through
   `tests/lint/run_lint.sh`, a CI lint job, and a pre-commit configuration.
@@ -98,6 +115,15 @@ and releases will be tagged with a stated wire-format compatibility policy
   leaving the committed pair alone, and the demo honors `MAKE`.
 
 ### Changed
+
+- The core parses the patch header and positional chunk headers field by
+  field, little-endian, instead of casting patch bytes to the packed structs,
+  and reads the metadata, records, RLE pairs and LZ4 blocks through the patch
+  reader. The code grows (README "Footprint"); the `legacy`, `posonly` and
+  `log` budgets in `tests/size/budget.txt` are raised to match.
+- `TMD_STATUS_ERR_FLASH` also reports a failed read of the patch source.
+- The flash-layout, system-architecture, apply-flow and lifecycle diagrams
+  show the patch staged in storage as well as in RAM.
 
 - `runtime/`, `tests/`, `cli/` and `bench/` are formatted with clang-format and
   ruff format, and the lint job and pre-commit check formatting.
