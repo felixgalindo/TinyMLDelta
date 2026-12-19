@@ -128,10 +128,11 @@
  *  Flash & Buffer Geometry
  * --------------------------------------------------------------------------
  *
- * TMD_SCRATCH_SZ   — RAM buffer for decoding chunks (RLE/LZ4Tiny) and for the
- *                    COPY/ADD slot writer, whose writes it batches. The
- *                    port's write-block size (tmd_layout_t.write_block) must
- *                    divide it.
+ * TMD_SCRATCH_SZ   — The apply's work buffer, on the stack: the slot writer
+ *                    batches writes in it, and the digest checks and
+ *                    positional chunks go through it, one step at a time.
+ *                    The port's write-block size (tmd_layout_t.write_block)
+ *                    must divide it.
  * TMD_SECTOR_SZ    — Typical MCU flash erase sector size (4 KiB default).
  */
 #ifndef TMD_SCRATCH_SZ

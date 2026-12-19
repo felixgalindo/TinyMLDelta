@@ -368,7 +368,7 @@ typedef struct {
   uint32_t addr;  /**< flash address of buf[0] */
   uint32_t fill;  /**< bytes held in buf */
   uint32_t block; /**< write-block size; divides TMD_SCRATCH_SZ */
-  uint8_t buf[TMD_SCRATCH_SZ];
+  uint8_t* buf;   /**< TMD_SCRATCH_SZ bytes, the caller's work buffer */
 } tmd_writer_t;
 
 /** @brief Free bytes at buf + fill, writing the buffer out first if it is full. */
@@ -458,10 +458,13 @@ static bool tmd_writer_finish(tmd_writer_t* w) {
  * @brief Start a writer at the inactive slot and erase the slot.
  *
  * @param write_block The port's write-block size (tmd_layout_t), 0 meaning 1.
+ * @param buf         TMD_SCRATCH_SZ bytes the writer collects output in.
  */
 static tmd_status_t tmd_writer_begin(tmd_writer_t* w, const tmd_ports_t* P,
-                                     const tmd_slot_t* slot_dst, uint32_t write_block) {
+                                     const tmd_slot_t* slot_dst, uint32_t write_block,
+                                     uint8_t* buf) {
   w->P = P;
+  w->buf = buf;
   w->addr = slot_dst->addr;
   w->fill = 0;
   w->block = (write_block == 0) ? 1u : write_block;
@@ -641,9 +644,10 @@ static tmd_status_t tmd_next_record(tmd_writer_t* w, tmd_rd_t* r, const tmd_head
  */
 static tmd_status_t tmd_apply_records(const tmd_ports_t* P, tmd_rd_t* r,
                                       const tmd_head_t* h, const tmd_slot_t* slot_src,
-                                      const tmd_slot_t* slot_dst, uint32_t write_block) {
+                                      const tmd_slot_t* slot_dst, uint32_t write_block,
+                                      uint8_t* scratch) {
   tmd_writer_t w;
-  tmd_status_t st = tmd_writer_begin(&w, P, slot_dst, write_block);
+  tmd_status_t st = tmd_writer_begin(&w, P, slot_dst, write_block, scratch);
   if (st != TMD_STATUS_OK) return st;
 
   uint32_t cursor = 0;
@@ -871,12 +875,12 @@ static tmd_status_t tmd_verify_sig(const tmd_ports_t* P, const uint8_t* mem,
 /**
  * @brief zlib CRC-32 of @p len bytes of flash at @p addr.
  *
- * Reads through a scratch buffer and updates the CRC incrementally, so the
- * port's crc32() (which needs the data in one buffer) is not used.
+ * Reads through @p buf (TMD_SCRATCH_SZ bytes) and updates the CRC
+ * incrementally, so the port's crc32() (which needs the data in one buffer)
+ * is not used.
  */
 static tmd_status_t tmd_flash_crc32(const tmd_ports_t* P, uint32_t addr, uint32_t len,
-                                    uint32_t* out) {
-  uint8_t buf[TMD_SCRATCH_SZ];
+                                    uint8_t* buf, uint32_t* out) {
   uint32_t crc = 0xFFFFFFFFu;
   while (len > 0) {
     uint32_t n = (len > TMD_SCRATCH_SZ) ? TMD_SCRATCH_SZ : len;
@@ -899,11 +903,11 @@ static tmd_status_t tmd_flash_crc32(const tmd_ports_t* P, uint32_t addr, uint32_
  * Patches without a CRC-32 digest (algo 0) and builds without CRC32 skip it.
  */
 static tmd_status_t tmd_verify_target(const tmd_ports_t* P, const tmd_head_t* h,
-                                      const tmd_slot_t* slot_dst) {
+                                      const tmd_slot_t* slot_dst, uint8_t* scratch) {
 #if TMD_FEAT_CRC32
   if (h->algo == 1u) {
     uint32_t crc = 0;
-    tmd_status_t st = tmd_flash_crc32(P, slot_dst->addr, h->target_len, &crc);
+    tmd_status_t st = tmd_flash_crc32(P, slot_dst->addr, h->target_len, scratch, &crc);
     if (st != TMD_STATUS_OK) return st;
     if (crc != h->target_crc) {
       TMD_LOG("TinyMLDelta: target digest mismatch (got=0x%08lx exp=0x%08lx)\n",
@@ -915,6 +919,7 @@ static tmd_status_t tmd_verify_target(const tmd_ports_t* P, const tmd_head_t* h,
   (void)P;
   (void)h;
   (void)slot_dst;
+  (void)scratch;
 #endif
   return TMD_STATUS_OK;
 }
@@ -935,12 +940,12 @@ static uint32_t tmd_le32(const uint8_t* p) {
  * @param P   Ports vtable.
  * @param src Source slot.
  * @param dst Destination slot.
+ * @param buf TMD_SCRATCH_SZ bytes to copy through.
  *
  * @return TMD_STATUS_OK on success, error code otherwise.
  */
 static tmd_status_t tmd_copy_slot(const tmd_ports_t* P, const tmd_slot_t* src,
-                                  const tmd_slot_t* dst) {
-  uint8_t buf[TMD_SCRATCH_SZ];
+                                  const tmd_slot_t* dst, uint8_t* buf) {
   uint32_t remaining = src->size;
   uint32_t src_off = 0;
   uint32_t dst_off = 0;
@@ -996,17 +1001,13 @@ static tmd_status_t tmd_copy_slot(const tmd_ports_t* P, const tmd_slot_t* src,
 static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
                                      uint32_t patch_len, const tmd_head_t* h,
                                      uint32_t off, const tmd_slot_t* slot_src,
-                                     const tmd_slot_t* slot_dst) {
+                                     const tmd_slot_t* slot_dst, uint8_t* scratch) {
   /* Copy active slot to inactive slot. */
-  tmd_status_t st = tmd_copy_slot(P, slot_src, slot_dst);
+  tmd_status_t st = tmd_copy_slot(P, slot_src, slot_dst, scratch);
   if (st != TMD_STATUS_OK) {
     TMD_LOG("TinyMLDelta: tmd_copy_slot failed (%d)\n", (int)st);
     return st;
   }
-
-#if TMD_USE_RLE
-  uint8_t scratch[TMD_SCRATCH_SZ];
-#endif
 
   /* Apply chunks. */
   for (uint32_t idx = 0; idx < h->chunks_n; ++idx) {
@@ -1092,7 +1093,7 @@ static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
       TMD_LOG("TinyMLDelta:  chunk[%lu] RLE decoded len=%lu -> addr=0x%08lx\n",
               (unsigned long)idx, (unsigned long)dec_len, (unsigned long)addr);
       tmd_status_t wst =
-          tmd_rle_decode_write(P, enc_data, ch_len, scratch, sizeof(scratch), addr);
+          tmd_rle_decode_write(P, enc_data, ch_len, scratch, TMD_SCRATCH_SZ, addr);
       if (wst != TMD_STATUS_OK) {
         TMD_LOG("TinyMLDelta: RLE decode/write failed idx=%lu\n", (unsigned long)idx);
         return wst;
@@ -1171,6 +1172,10 @@ static tmd_status_t tmd_apply_source(const tmd_patch_src_t* src, const uint8_t* 
   tmd_rd_t r;
   tmd_rd_init(&r, src);
   tmd_head_t h;
+  /* The one work buffer, used by one step at a time: the base digest check,
+   * the build and the target digest check. Callees borrow it rather than
+   * declare their own, so peak stack does not depend on what gets inlined. */
+  uint8_t scratch[TMD_SCRATCH_SZ];
   if (!tmd_read_head(&r, &h)) return tmd_rd_status(&r);
 
   /* Patch header debug. */
@@ -1282,7 +1287,7 @@ static tmd_status_t tmd_apply_source(const tmd_patch_src_t* src, const uint8_t* 
    * patch generated for a different base model before any flash is touched. */
   if (h.algo == 1u) {
     uint32_t crc = 0;
-    st = tmd_flash_crc32(P, slot_src->addr, h.base_len, &crc);
+    st = tmd_flash_crc32(P, slot_src->addr, h.base_len, scratch, &crc);
     if (st != TMD_STATUS_OK) return st;
     if (crc != h.base_crc) {
       TMD_LOG("TinyMLDelta: base digest mismatch (got=0x%08lx exp=0x%08lx)\n",
@@ -1297,13 +1302,13 @@ static tmd_status_t tmd_apply_source(const tmd_patch_src_t* src, const uint8_t* 
    * this build does not apply were refused with the header. */
   if (TMD_IS_RECORDS(&h)) {
 #if TMD_FEAT_COPYADD
-    st = tmd_apply_records(P, &r, &h, slot_src, slot_dst, L->write_block);
+    st = tmd_apply_records(P, &r, &h, slot_src, slot_dst, L->write_block, scratch);
 #else
     return TMD_STATUS_ERR_UNSUPPORTED; /* not reached */
 #endif
   } else {
 #if TMD_FEAT_LEGACY_CHUNKS
-    st = tmd_apply_chunks(P, mem, src->len, &h, r.pos, slot_src, slot_dst);
+    st = tmd_apply_chunks(P, mem, src->len, &h, r.pos, slot_src, slot_dst, scratch);
 #else
     return TMD_STATUS_ERR_UNSUPPORTED; /* not reached */
 #endif
@@ -1314,7 +1319,7 @@ static tmd_status_t tmd_apply_source(const tmd_patch_src_t* src, const uint8_t* 
   }
 
   /* Never activate a slot that does not hold the target. */
-  st = tmd_verify_target(P, &h, slot_dst);
+  st = tmd_verify_target(P, &h, slot_dst, scratch);
   if (st != TMD_STATUS_OK) return st;
 
   if (!P->set_active_slot(inactive)) {

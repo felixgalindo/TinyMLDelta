@@ -111,9 +111,10 @@ static void test_flash_crc32(void) {
   memset(&P, 0, sizeof(P));
   P.flash_read = mock_read;
   uint32_t crc = 0;
+  uint8_t buf[TMD_SCRATCH_SZ];
 
   memcpy(g_flash + 5, "123456789", 9); /* the CRC-32 check value */
-  CHECK(tmd_flash_crc32(&P, 5, 9, &crc) == TMD_STATUS_OK && crc == 0xCBF43926u,
+  CHECK(tmd_flash_crc32(&P, 5, 9, buf, &crc) == TMD_STATUS_OK && crc == 0xCBF43926u,
         "flash_crc32 check value");
 
   /* 3000 bytes span three scratch-buffer reads: same CRC as computed at once */
@@ -123,9 +124,10 @@ static void test_flash_crc32(void) {
     ref ^= g_flash[i];
     for (int k = 0; k < 8; ++k) ref = (ref >> 1) ^ (0xEDB88320u & (0u - (ref & 1u)));
   }
-  CHECK(tmd_flash_crc32(&P, 0, 3000, &crc) == TMD_STATUS_OK && crc == (ref ^ 0xFFFFFFFFu),
+  CHECK(tmd_flash_crc32(&P, 0, 3000, buf, &crc) == TMD_STATUS_OK &&
+            crc == (ref ^ 0xFFFFFFFFu),
         "flash_crc32 across scratch reads");
-  CHECK(tmd_flash_crc32(&P, 8000, 1000, &crc) == TMD_STATUS_ERR_FLASH,
+  CHECK(tmd_flash_crc32(&P, 8000, 1000, buf, &crc) == TMD_STATUS_ERR_FLASH,
         "flash_crc32 read failure");
 }
 
@@ -154,6 +156,8 @@ static void test_writer(void) {
   memcpy(g_flash + 6000, src, 100); /* COPY source */
 
   tmd_writer_t w;
+  uint8_t wbuf[TMD_SCRATCH_SZ];
+  w.buf = wbuf;
   w.P = &P;
   w.addr = 16;
   w.fill = 0;
@@ -308,6 +312,8 @@ static void test_writer_fill(void) {
   g_wr_backwards = false;
 
   tmd_writer_t w;
+  uint8_t wbuf[TMD_SCRATCH_SZ];
+  w.buf = wbuf;
   w.P = &P;
   w.addr = 0;
   w.fill = 0;
