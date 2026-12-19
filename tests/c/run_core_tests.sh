@@ -224,6 +224,14 @@ check "metadata within limits (nor, write block 8)" nor "$WORK/targetA.bin" \
   --write-block 8 "$WORK/baseA.bin" "$WORK/meta_ok.tmd" "$O" "$SLOT"
 check "guardrail (nor)" nor "" --expect GUARDRAIL --no-writes \
   "$WORK/baseA.bin" "$WORK/meta_big.tmd" "$O" "$SLOT"
+# TFLM_ABI carries the model's TFLite schema version, 3 for every current
+# converter; the default firmware loads it and nothing newer.
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/meta_abi3.tmd" --tflm-abi 3
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/meta_abi4.tmd" --tflm-abi 4
+check "tflite schema version 3, default firmware (nor)" nor "$WORK/targetA.bin" \
+  "$WORK/baseA.bin" "$WORK/meta_abi3.tmd" "$O" "$SLOT"
+check "tflite schema version 4, default firmware (nor)" nor "" --expect GUARDRAIL --no-writes \
+  "$WORK/baseA.bin" "$WORK/meta_abi4.tmd" "$O" "$SLOT"
 
 # Formats the build does not apply are refused before anything is written.
 "$PY" "$HERE/craft_patch.py" copyadd-old "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"

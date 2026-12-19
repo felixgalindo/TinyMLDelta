@@ -226,8 +226,11 @@
 #define TMD_FIRMWARE_ARENA_BYTES (64 * 1024)   /* Example: 64 KiB arena */
 #endif
 
+/* Newest TFLite schema version the firmware loads. PatchGen writes the
+ * target model's schema version in TMD_META_TFLM_ABI; every current converter
+ * writes 3, the only version TFLM loads (TFLITE_SCHEMA_VERSION). */
 #ifndef TMD_FIRMWARE_TFLM_ABI
-#define TMD_FIRMWARE_TFLM_ABI 1            /* TFLM schema/ABI major */
+#define TMD_FIRMWARE_TFLM_ABI 3
 #endif
 
 #ifndef TMD_FIRMWARE_OPSET_HASH
