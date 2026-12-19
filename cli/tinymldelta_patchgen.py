@@ -18,11 +18,14 @@ Where:
   - The header (tmd_hdr_t) encodes version, digest algorithm, model lengths,
     and digests of base/target.
 
-  - The optional TLV metadata block can include:
-        * required tensor arena bytes
-        * required TFLM ABI/schema version
+  - The TLV metadata block lets the device check the target against the
+    firmware (guardrails):
+        * required tensor arena bytes (an estimate)
+        * TFLite schema version
         * opset hash
         * I/O hash
+    PatchGen derives them from a TFLite target when the tflite package is
+    installed, and prints what it wrote.
 
   - A COPY/ADD patch rebuilds the target in order: COPY takes a run of the base,
     ADD supplies new bytes (RAW, RLE or LZ4). One CRC-32 covers the whole
@@ -36,11 +39,12 @@ Where:
 Usage (basic):
     python3 tinymldelta_patchgen.py base.tflite target.tflite patch.tmd
 
-Usage (with auto-metadata from target TFLite):
-    python3 tinymldelta_patchgen.py base.tflite target.tflite patch.tmd \\
-        --auto-meta --arena-factor 1.4
+Metadata:
+    --no-meta              do not derive metadata from the target
+    --auto-meta            fail unless metadata can be derived
+    --arena-factor F       scale the arena estimate (0 leaves it out)
 
-Manual metadata overrides (take precedence over auto-meta):
+Explicit values (take precedence over derived ones, also with --no-meta):
     --req-arena BYTES
     --tflm-abi VERSION
     --opset-hash 0x1234abcd
@@ -50,15 +54,19 @@ Manual metadata overrides (take precedence over auto-meta):
 import argparse
 import os
 import struct
+import sys
 import zlib
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-# Try to import optional TFLite-aware metadata helper.
-# If not available, we degrade gracefully and skip auto-meta.
+# The TFLite metadata extractor sits beside this file. Without it, or without
+# the tflite package it needs, PatchGen writes no derived metadata and says so.
 try:
-    from tinymldelta_meta_compute import compute_from_tflite
-except Exception:
-    compute_from_tflite = None  # type: ignore
+    from tinymldelta_meta_compute import compute_from_tflite, tflite_available
+except ImportError:  # pragma: no cover - only when the file is copied alone
+    compute_from_tflite = None  # type: ignore[assignment]
+
+    def tflite_available() -> bool:
+        return False
 
 # --------------------------------------------------------------------------- #
 #                           Wire-format constants                             #
@@ -507,6 +515,71 @@ def tlv(tag: int, payload: bytes) -> bytes:
     return struct.pack("<BB", tag & 0xFF, len(payload)) + payload
 
 
+#: The FlatBuffers file identifier of a TFLite model, at bytes 4 to 7.
+TFLITE_FILE_ID = b"TFL3"
+
+#: Metadata values by name: (name, TLV tag, TLV name, printed in hex).
+META_FIELDS = (
+    ("req_arena", TMD_META_REQ_ARENA_BYTES, "REQ_ARENA_BYTES", False),
+    ("tflm_abi", TMD_META_TFLM_ABI, "TFLM_ABI", False),
+    ("opset_hash", TMD_META_OPSET_HASH, "OPSET_HASH", True),
+    ("io_hash", TMD_META_IO_HASH, "IO_HASH", True),
+)
+
+
+class MetadataUnavailable(Exception):
+    """No metadata can be derived from the target; the message says why."""
+
+
+def is_tflite(data: bytes) -> bool:
+    """True when data carries the TFLite FlatBuffers file identifier."""
+    return len(data) >= 8 and data[4:8] == TFLITE_FILE_ID
+
+
+def derive_metadata(
+    target_path: str, target: bytes, arena_factor: Optional[float] = 1.4
+) -> Dict[str, int]:
+    """Metadata values read from a TFLite target, by name (see META_FIELDS).
+
+    req_arena is an estimate: the size of every non-constant tensor times
+    arena_factor, or 0 when the factor is None or 0. Raises MetadataUnavailable
+    when the target is not a TFLite model or the tflite package is missing; a
+    TFLite model the parser cannot read raises the parser's own error.
+    """
+    if not is_tflite(target):
+        raise MetadataUnavailable("the target is not a TFLite model")
+    if compute_from_tflite is None or not tflite_available():
+        raise MetadataUnavailable("the tflite package is not installed: pip install tflite")
+    factor = float(arena_factor) if arena_factor and arena_factor > 0 else None
+    abi, opset, io_hash, arena = compute_from_tflite(target_path, factor)
+    return {"req_arena": arena, "tflm_abi": abi, "opset_hash": opset, "io_hash": io_hash}
+
+
+def describe_metadata(values: Dict[str, int], derived: Dict[str, int], why_none: str) -> str:
+    """What encode_metadata(**values) writes, one TLV per line, and where each
+    value came from: derived from the model or given on the command line."""
+    lines = []
+    for name, _tag, label, as_hex in META_FIELDS:
+        v = values[name]
+        if v <= 0:
+            continue
+        shown = f"0x{v:08x}" if as_hex else str(v)
+        if name not in derived or derived[name] != v:
+            source = "given"
+        elif name == "req_arena":
+            source = "estimated from the model; --req-arena sets it"
+        else:
+            source = "from the model"
+        lines.append(f"  {label:<15} = {shown:<10}  {source}")
+    if not lines:
+        return f"Metadata: none ({why_none})"
+    size = len(encode_metadata(**values))
+    head = f"Metadata ({size} bytes):"
+    if not derived:
+        lines.append(f"  nothing derived: {why_none}")
+    return "\n".join([head] + lines)
+
+
 def encode_metadata(req_arena: int, tflm_abi: int, opset_hash: int, io_hash: int) -> bytes:
     """The metadata TLVs for these values; a value of 0 leaves its TLV out."""
     meta = bytearray()
@@ -773,20 +846,30 @@ def _build_parser() -> argparse.ArgumentParser:
         help="positional: coalesce tiny diffs into their predecessor if nearby",
     )
 
-    # Auto metadata from the target TFLite model
+    # Metadata derived from a TFLite target (by default, when possible)
+    ap.add_argument(
+        "--no-meta",
+        action="store_true",
+        help="do not derive metadata from the target; explicit --req-arena, "
+        "--tflm-abi, --opset-hash and --io-hash values are still written",
+    )
     ap.add_argument(
         "--auto-meta",
         action="store_true",
-        help="derive TLVs from target .tflite using tinymldelta_meta_compute.py",
+        help="fail unless metadata can be derived from the target (by default it "
+        "is derived when the target is a TFLite model and the tflite package is "
+        "installed)",
     )
     ap.add_argument(
         "--arena-factor",
         type=float,
         default=1.4,
-        help="heuristic multiplier for arena estimate; 0=disable",
+        help="REQ_ARENA_BYTES estimate: the size of every non-constant tensor "
+        "times this (default 1.4); 0 leaves it out. Measure the arena on the "
+        "device and pass --req-arena for a real figure",
     )
 
-    # Manual overrides (take precedence over auto-meta)
+    # Explicit values (take precedence over derived ones)
     ap.add_argument(
         "--req-arena",
         type=int,
@@ -797,7 +880,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--tflm-abi",
         type=int,
         default=None,
-        help="required TFLM ABI/schema version (u16)",
+        help="TFLite schema version of the target model (u16)",
     )
     ap.add_argument(
         "--opset-hash",
@@ -837,6 +920,8 @@ def main(argv: Optional[List[str]] = None) -> None:
         ap.error("--format copyadd needs --algo crc32: its digests and trailer are CRC-32")
     if args.lz4_window < 1:
         ap.error("--lz4-window must be at least 1")
+    if args.auto_meta and args.no_meta:
+        ap.error("--auto-meta and --no-meta contradict each other")
 
     # 1) Load models
     with open(args.base, "rb") as f:
@@ -844,32 +929,30 @@ def main(argv: Optional[List[str]] = None) -> None:
     with open(args.target, "rb") as f:
         target = f.read()
 
-    # 2) Metadata. Auto metadata (TFLite-aware), if requested
-    auto_req_arena = auto_abi = auto_opset = auto_io = None
-    if args.auto_meta:
-        if compute_from_tflite is None:
-            print(
-                "[TinyMLDelta] Warning: auto-meta requested but "
-                "tinymldelta_meta_compute.compute_from_tflite() is unavailable."
+    # 2) Metadata: derived from a TFLite target unless --no-meta; explicit
+    #    values take precedence.
+    derived: Dict[str, int] = {}
+    why_none = "--no-meta"
+    if not args.no_meta:
+        try:
+            derived = derive_metadata(args.target, target, args.arena_factor)
+        except MetadataUnavailable as e:
+            if args.auto_meta:
+                sys.exit(f"tinymldelta_patchgen: error: --auto-meta: {e}")
+            why_none = str(e)
+        except Exception as e:  # any failure to read a file that claims to be TFLite
+            sys.exit(
+                f"tinymldelta_patchgen: error: cannot read metadata from {args.target} "
+                f"({e}); pass --no-meta to write the patch without it"
             )
-        else:
-            try:
-                auto_abi, auto_opset, auto_io, auto_req_arena = compute_from_tflite(
-                    args.target,
-                    None
-                    if args.arena_factor is None or args.arena_factor <= 0
-                    else float(args.arena_factor),
-                )
-            except Exception as e:
-                print(f"[TinyMLDelta] Auto-metadata unavailable: {e}")
-                auto_req_arena = auto_abi = auto_opset = auto_io = None
-
-    #    Manual overrides take precedence over auto-meta
-    req_arena = args.req_arena if args.req_arena is not None else (auto_req_arena or 0)
-    tflm_abi = args.tflm_abi if args.tflm_abi is not None else (auto_abi or 0)
-    opset = args.opset_hash if args.opset_hash is not None else (auto_opset or 0)
-    io_hash = args.io_hash if args.io_hash is not None else (auto_io or 0)
-    meta = encode_metadata(req_arena, tflm_abi, opset, io_hash)
+    given = {
+        "req_arena": args.req_arena,
+        "tflm_abi": args.tflm_abi,
+        "opset_hash": args.opset_hash,
+        "io_hash": args.io_hash,
+    }
+    values = {k: v if v is not None else derived.get(k, 0) for k, v in given.items()}
+    meta = encode_metadata(**values)
 
     # 3) The COPY/ADD format: COPY/ADD records, compressed ADD payloads.
     if args.format == "copyadd":
@@ -884,12 +967,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         )
         n_copy = sum(1 for r in records if r[0] == "COPY")
         print(f"TinyMLDelta COPY/ADD patch written: {args.out}")
-        print(
-            f"Records: {len(records)}  (COPY={n_copy}, ADD={len(records) - n_copy})  "
-            f"Meta: {len(meta)} bytes"
-        )
+        print(f"Records: {len(records)}  (COPY={n_copy}, ADD={len(records) - n_copy})")
+        print(describe_metadata(values, derived, why_none))
         debug_print_patch_header(args.out)
-        _print_auto_meta(args, req_arena, tflm_abi, opset, io_hash)
         return
 
     # 4) Positional patch
@@ -912,25 +992,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     )
 
     print(f"TinyMLDelta patch written: {args.out}")
-    print(
-        f"Chunks: {len(chunks)}  "
-        f"Encoded bytes: {sum(len(d) for _, _, d in chunks)}  "
-        f"Meta: {len(meta)} bytes"
-    )
+    print(f"Chunks: {len(chunks)}  Encoded bytes: {sum(len(d) for _, _, d in chunks)}")
+    print(describe_metadata(values, derived, why_none))
 
     # Debug header dump (so you can see what runtime will parse)
     debug_print_patch_header(args.out)
-
-    _print_auto_meta(args, req_arena, tflm_abi, opset, io_hash)
-
-
-def _print_auto_meta(args: Any, req_arena: int, tflm_abi: int, opset: int, io_hash: int) -> None:
-    """Report the metadata values --auto-meta resolved to."""
-    if args.auto_meta:
-        print(
-            f"Auto-meta (resolved): req_arena={req_arena} bytes, "
-            f"tflm_abi={tflm_abi}, opset_hash=0x{opset:08x}, io_hash=0x{io_hash:08x}"
-        )
 
 
 if __name__ == "__main__":

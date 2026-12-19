@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
-      - run: python -m pip install lz4
+      - run: python -m pip install lz4 tflite
       # -fno-sanitize-recover=all makes a UBSan report fail the job, not just print.
       - name: Build + run under ASan/UBSan
         env:
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: sudo apt-get update && sudo apt-get install -y valgrind
-      - run: python -m pip install lz4
+      - run: python -m pip install lz4 tflite
       - name: Unit tests, examples and core under valgrind
         env:
           RUNNER: "valgrind --error-exitcode=1 --leak-check=full --errors-for-leak-kinds=definite -q"
@@ -87,7 +87,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
-      - run: python -m pip install lz4 gcovr==8.4
+      - run: python -m pip install lz4 tflite gcovr==8.4
       - name: Run unit and core tests with coverage instrumentation
         env:
           CFLAGS: "-std=c99 -O0 -g --coverage"

@@ -246,6 +246,18 @@ check "required metadata, TFLM_ABI missing (nor)" norreq "" --expect GUARDRAIL -
   "$WORK/baseA.bin" "$WORK/meta_ok.tmd" "$O" "$SLOT"
 check "required metadata, REQ_ARENA_BYTES missing (nor)" norreq "" --expect GUARDRAIL \
   --no-writes "$WORK/baseA.bin" "$WORK/meta_abi3.tmd" "$O" "$SLOT"
+# PatchGen's default output for a TFLite model carries the metadata it derives
+# (with the tflite package), which the default firmware accepts, and so does
+# firmware that requires the arena and ABI tags.
+MB="$ROOT/examples/modelgen/base.tflite" MT="$ROOT/examples/modelgen/target.tflite"
+patchgen "$MB" "$MT" "$WORK/model.tmd"
+check "tflite model, default patch (nor)" nor "$MT" "$MB" "$WORK/model.tmd" "$O" "$SLOT"
+if "$PY" -c "import tflite" >/dev/null 2>&1; then
+  check "tflite model, default patch, required metadata (nor)" norreq "$MT" \
+    "$MB" "$WORK/model.tmd" "$O" "$SLOT"
+else
+  echo "  [skip] tflite model with required metadata: the tflite package is not installed"
+fi
 
 # Formats the build does not apply are refused before anything is written.
 "$PY" "$HERE/craft_patch.py" copyadd-old "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
