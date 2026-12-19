@@ -150,6 +150,13 @@ check "wrong base (ram)" ram "" --expect INTEGRITY "$WORK/baseB.bin" "$WORK/patc
 check "wrong base, copy/add (nor)" nor "" --expect INTEGRITY \
   "$WORK/baseB.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
 
+# Records whose offset + length wraps past 2^32 (craft_patch.py). Without
+# overflow-safe checks the RAW, RLE and LZ4 chunks land in the active slot.
+for c in raw-wrap:PARAM rle-wrap:PARAM lz4-wrap:PARAM copy-wrap:PARAM add-wrap:HDR; do
+  "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+  check "${c%%:*} (ram)" ram "" --expect "${c#*:}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+done
+
 # Positional patches overwrite bytes in place, which NOR flash cannot do.
 check "positional patch (nor)" nor "" --expect FLASH "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 

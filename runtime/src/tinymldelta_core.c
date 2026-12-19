@@ -26,6 +26,16 @@
 #define TMD_JOURNAL_MAGIC 0x544D4450u /* 'TMDP' */
 
 /**
+ * @brief True when [off, off + len) lies within [0, size).
+ *
+ * Written so that nothing can wrap: a record with @p off near UINT32_MAX must
+ * fail here, not pass because off + len overflowed to a small number.
+ */
+static bool tmd_range_ok(uint32_t off, uint32_t len, uint32_t size) {
+  return off <= size && len <= size - off;
+}
+
+/**
  * @brief In-memory view of parsed metadata TLVs.
  */
 typedef struct {
@@ -182,15 +192,16 @@ static tmd_status_t tmd_apply_copyadd(const tmd_ports_t* P, const uint8_t* patch
   uint8_t has_crc = (hdr->algo == 1);
 
   for (uint32_t i = 0; i < hdr->chunks_n; ++i) {
-    if (off + 1 > patch_len) return TMD_STATUS_ERR_HDR;
+    if (patch_len - off < 1) return TMD_STATUS_ERR_HDR;
     uint8_t op = patch[off++];
 
     if (op == TMD_OP_COPY) {
-      if (off + 8 > patch_len) return TMD_STATUS_ERR_HDR;
+      if (patch_len - off < 8) return TMD_STATUS_ERR_HDR;
       uint32_t src = tmd_rd_u32(patch + off);
       uint32_t len = tmd_rd_u32(patch + off + 4);
       off += 8;
-      if ((uint64_t)src + len > slot_src->size || (uint64_t)cursor + len > slot_dst->size)
+      if (!tmd_range_ok(src, len, slot_src->size) ||
+          !tmd_range_ok(cursor, len, slot_dst->size))
         return TMD_STATUS_ERR_PARAM;
       while (len > 0) {
         uint32_t n = (len > TMD_SCRATCH_SZ) ? TMD_SCRATCH_SZ : len;
@@ -202,17 +213,17 @@ static tmd_status_t tmd_apply_copyadd(const tmd_ports_t* P, const uint8_t* patch
         len -= n;
       }
     } else if (op == TMD_OP_ADD) {
-      if (off + 5 > patch_len) return TMD_STATUS_ERR_HDR;
+      if (patch_len - off < 5) return TMD_STATUS_ERR_HDR;
       uint8_t enc = patch[off];
       uint32_t len = tmd_rd_u32(patch + off + 1);
       off += 5;
       uint32_t crc_val = 0;
       if (has_crc) {
-        if (off + 4 > patch_len) return TMD_STATUS_ERR_HDR;
+        if (patch_len - off < 4) return TMD_STATUS_ERR_HDR;
         crc_val = tmd_rd_u32(patch + off);
         off += 4;
       }
-      if (off + len > patch_len) return TMD_STATUS_ERR_HDR;
+      if (len > patch_len - off) return TMD_STATUS_ERR_HDR;
       const uint8_t* data = patch + off;
       off += len;
 #if TMD_FEAT_CRC32
@@ -222,7 +233,7 @@ static tmd_status_t tmd_apply_copyadd(const tmd_ports_t* P, const uint8_t* patch
       (void)crc_val;
 #endif
       if (enc != 0) return TMD_STATUS_ERR_UNSUPPORTED;  /* ADD payloads are RAW */
-      if ((uint64_t)cursor + len > slot_dst->size) return TMD_STATUS_ERR_PARAM;
+      if (!tmd_range_ok(cursor, len, slot_dst->size)) return TMD_STATUS_ERR_PARAM;
       if (!P->flash_write(slot_dst->addr + cursor, data, len))
         return TMD_STATUS_ERR_FLASH;
       cursor += len;
@@ -507,7 +518,7 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
 #endif
 
   size_t off = sizeof(tmd_hdr_t);
-  if (off + hdr->meta_len > patch_len) {
+  if (hdr->meta_len > patch_len - off) {
     TMD_LOG("TinyMLDelta: meta_len out of range (off=%lu meta_len=%u len=%lu)\n",
             (unsigned long)off, (unsigned)hdr->meta_len, (unsigned long)patch_len);
     return TMD_STATUS_ERR_HDR;
@@ -626,7 +637,7 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
 
   /* Apply chunks. */
   for (uint32_t idx = 0; idx < hdr->chunks_n; ++idx) {
-    if (off + sizeof(tmd_chunk_hdr_t) > patch_len) {
+    if (patch_len - off < sizeof(tmd_chunk_hdr_t)) {
       TMD_LOG("TinyMLDelta: not enough data for chunk hdr idx=%lu\n", (unsigned long)idx);
       return TMD_STATUS_ERR_HDR;
     }
@@ -640,7 +651,7 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
 #if TMD_FEAT_CRC32
     uint32_t crc_val = 0;
     if (ch->has_crc) {
-      if (off + 4 > patch_len) {
+      if (patch_len - off < 4) {
         TMD_LOG("TinyMLDelta: not enough data for chunk CRC idx=%lu\n",
                 (unsigned long)idx);
         return TMD_STATUS_ERR_HDR;
@@ -653,7 +664,7 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
               (unsigned long)crc_val);
     }
 #endif
-    if (off + ch->len > patch_len) {
+    if (ch->len > patch_len - off) {
       TMD_LOG("TinyMLDelta: chunk payload exceeds patch len idx=%lu\n",
               (unsigned long)idx);
       return TMD_STATUS_ERR_HDR;
@@ -673,7 +684,7 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
 #endif
 
     if (ch->enc == 0) { /* RAW: write verbatim from the patch buffer */
-      if (ch->off + ch->len > slot_dst->size) {
+      if (!tmd_range_ok(ch->off, ch->len, slot_dst->size)) {
         TMD_LOG("TinyMLDelta: chunk out of range (off=%lu,len=%u,size=%lu)\n",
                 (unsigned long)ch->off, (unsigned)ch->len, (unsigned long)slot_dst->size);
         return TMD_STATUS_ERR_PARAM;
@@ -692,7 +703,7 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
     } else if (ch->enc == 1) { /* RLE: range-check, then stream decode -> flash */
 #if TMD_FEAT_RLE
       uint32_t dec_len = tmd_rle_decoded_len(enc_data, ch->len);
-      if (ch->off + dec_len > slot_dst->size) {
+      if (!tmd_range_ok(ch->off, dec_len, slot_dst->size)) {
         TMD_LOG("TinyMLDelta: chunk out of range (off=%lu,len=%lu,size=%lu)\n",
                 (unsigned long)ch->off, (unsigned long)dec_len,
                 (unsigned long)slot_dst->size);
@@ -718,7 +729,7 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
         TMD_LOG("TinyMLDelta: LZ4 decode failed idx=%lu\n", (unsigned long)idx);
         return TMD_STATUS_ERR_HDR;
       }
-      if (ch->off + (uint32_t)dec > slot_dst->size) {
+      if (!tmd_range_ok(ch->off, (uint32_t)dec, slot_dst->size)) {
         TMD_LOG("TinyMLDelta: chunk out of range (off=%lu,len=%d,size=%lu)\n",
                 (unsigned long)ch->off, dec, (unsigned long)slot_dst->size);
         return TMD_STATUS_ERR_PARAM;

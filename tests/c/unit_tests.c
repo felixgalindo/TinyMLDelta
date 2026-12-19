@@ -47,6 +47,15 @@ static bool mock_write(uint32_t addr, const void* src, uint32_t len) {
 
 /* ---- tests ------------------------------------------------------------- */
 
+static void test_range_ok(void) {
+  CHECK(tmd_range_ok(0, 100, 100), "range_ok whole slot");
+  CHECK(tmd_range_ok(100, 0, 100), "range_ok empty range at the end");
+  CHECK(!tmd_range_ok(1, 100, 100), "range_ok one byte past the end");
+  CHECK(!tmd_range_ok(101, 0, 100), "range_ok offset past the end");
+  CHECK(!tmd_range_ok(0xFFFFFFF0u, 0x10u, 100), "range_ok offset + length wraps to 0");
+  CHECK(!tmd_range_ok(0xFFFFFFFFu, 0xFFFFFFFFu, 100), "range_ok both maximal");
+}
+
 static void test_rle_decoded_len(void) {
   uint8_t a[] = {3, 'A', 2, 'B'};                 /* AAABB -> 5 */
   CHECK(tmd_rle_decoded_len(a, 4) == 5, "rle_decoded_len basic");
@@ -138,6 +147,7 @@ static void test_verify_sig(void) {
 }
 
 int main(void) {
+  test_range_ok();
   test_rle_decoded_len();
   test_rle_decode_write();
   test_lz4_literals();
