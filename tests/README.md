@@ -31,6 +31,9 @@ can be reproduced locally.
 | `fuzz/fuzz_apply.cpp` | libFuzzer target on the apply entry point (NOR port, default features and LZ4). Input: options, base, patch; an option recomputes the trailer CRC. Aborts on a failed slot check, a flash call the port refused, an unknown status, or a success whose slot does not match the target digest |
 | `fuzz/make_corpus.py` | 51 deterministic seeds: PatchGen patches and every COPY/ADD case of `c/craft_patch.py` up to 64 KiB |
 | `fuzz/run_fuzz.sh` | Replays the seeds without libFuzzer, or fuzzes for N seconds with clang's libFuzzer |
+| `conformance/tmd_conformance.c` | Port-conformance program for any port, on its target or a host: interface, layout, active slot, CRC-32, erase, program and read, flip, and a full apply of a patch it builds. See `docs/porting-guide.md` |
+| `conformance/nor_main.cpp`, `conformance/posix_main.c` | Run it on the NOR test port (write block, lenient flash, one injected port defect) and on the POSIX example port |
+| `conformance/run_conformance.sh` | Runs it on the NOR port at write blocks 1, 8 and 16 and on lenient flash, and on the POSIX port; then injects eight port defects, one at a time, and expects the check that covers each to fail |
 | `run_all.sh` | Every test suite, as CI runs them (except valgrind) |
 
 The two `examples/*/` reference implementations (`capability_envelope`,
@@ -41,7 +44,7 @@ checks the slot marker after each.
 
 Current counts: 140 pytest, 86 C unit checks, 142 C integration cases, 32 fault
 checks (20,882 corrupt patches and 160 power-loss cases), 51 fuzz seeds replayed,
-3 example self-tests. Counted with the `lz4` and `tflite` packages and
+13 conformance checks, 3 example self-tests. Counted with the `lz4` and `tflite` packages and
 `arm-none-eabi-gcc` installed; without the compiler the 10 budget tests skip.
 
 ## Run locally
@@ -75,11 +78,11 @@ their own Makefile flags (`-std=c99 -Wall -Wextra`).
 | Job | What |
 |-----|------|
 | `python-tests` | pytest with coverage (XML artifact) |
-| `c-sanitizers` (gcc, clang) | unit tests, examples, core integration and fault tests under ASan + UBSan |
-| `c-valgrind` | unit tests, examples, core integration and fault tests under valgrind (`--leak-check=full`) |
+| `c-sanitizers` (gcc, clang) | unit tests, examples, core integration, fault and conformance tests under ASan + UBSan |
+| `c-valgrind` | unit tests, examples, core integration, fault and conformance tests under valgrind (`--leak-check=full`) |
 | `c-coverage` | unit, integration and fault tests built `--coverage`; gcovr HTML artifact; fails below 70% core line coverage |
 | `lint` | `tests/lint/run_lint.sh` with every tool required |
-| `c-32bit` | unit, integration and fault tests built `-m32`, so `size_t` is 32 bits as on the device |
+| `c-32bit` | unit, integration, fault and conformance tests built `-m32`, so `size_t` is 32 bits as on the device |
 | `size` | the core cross-compiled for Cortex-M4 in every configuration with the strict warnings; fails over `tests/size/budget.txt` |
 | `fuzz` | `fuzz/run_fuzz.sh 60`: libFuzzer with ASan and UBSan from the seed corpus; uploads any crash input |
 

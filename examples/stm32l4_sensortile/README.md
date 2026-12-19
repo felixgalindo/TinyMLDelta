@@ -161,7 +161,8 @@ These results come from the port as it was first contributed, when the core
 still had a journal. Tests 10 and 11 tested the journal, and the journal has
 since been removed from the core and the port (see `CHANGELOG.md`). The port now also
 reports a write block of 8 and the core checks the target digest before the
-switch; those changes have not been run on hardware yet.
+switch; those changes have not been run on hardware yet, and neither has the
+port-conformance program ([docs/porting-guide.md](../../docs/porting-guide.md)).
 
 The repo's own test suite (`SAN=1 tests/run_all.sh`) and the POSIX demo
 (`examples/posix/run_demo.sh`) still pass. The port doesn't change any

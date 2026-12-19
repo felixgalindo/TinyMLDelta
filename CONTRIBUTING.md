@@ -140,9 +140,11 @@ bytes already programmed. A core applies them only when built with
 `TMD_FEAT_LEGACY_CHUNKS=1`, and then the port needs RAM-like storage or a page
 cache, as the STM32L4 port has; other builds reject them before writing
 anything. `tinymldelta_ports.h` describes what the core asks of
-each flash function. A port-conformance program (roadmap 2.6) will check a
-port on the target; until then, say in the pull request how the port handles
-erase and write granularity, and how you tested it.
+each flash function, and [docs/porting-guide.md](docs/porting-guide.md) walks
+through a port. Run the port-conformance program it describes on the target
+and paste its report into the pull request. Also say how the port handles
+erase and write granularity, and how you tested the flip under power loss,
+which the program does not.
 
 The active-slot marker must meet the flip contract documented at
 `set_active_slot` in `tinymldelta_ports.h`: a true return is durable, and after

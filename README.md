@@ -409,7 +409,8 @@ TinyMLDelta/
 Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 Areas of highest interest:
-- New MCU ports (Zephyr, ESP32, STM32 bare-metal, Tachyon)
+- New MCU ports (Zephyr, ESP32, STM32 bare-metal, Tachyon): see
+  [docs/porting-guide.md](docs/porting-guide.md)
 - Edge Impulse frontend
 - SHA-256 / AES-CMAC signing pipeline
 - LZ4 or bsdiff compression backend

@@ -74,7 +74,7 @@ Known problems this roadmap fixes:
 | # | Task |
 |---|------|
 | 0.1 | The STM32L4 SensorTile port, the first port tested on real flash, is merged. Its pull-request CI run (2026-10-14) failed before any job started, which GitHub attributes to a workflow file issue; find out why, so pull requests from forks get CI. |
-| 0.2 | Once the port-conformance suite (2.6) exists, ask the port's author to run it, so the port is verified the same way as the others. |
+| 0.2 | Ask the port's author to run the port-conformance program (2.6) on the SensorTile, so the port is verified the same way as the others. |
 
 ## M1 — Correctness (the COPY/ADD format)
 
@@ -108,7 +108,7 @@ rejected on it. M1 is done when COPY/ADD patches pass the simulator and the
 | 2.3 | **Power-fail injection** | Abort at every flash operation in turn, restart, and assert the active slot is always exactly the base or exactly the target. Done: the NOR simulator cuts the power during each erase, program and flip call, with the call not done and torn, then the patch is applied again (`tests/c/run_fault_tests.sh`). A patch whose target starts with its base is applied a second time if power fails just after the flip, because the base digest still matches; the target ends up active either way. |
 | 2.4 | **32-bit run and cross-compile** | Run the C tests on a 32-bit target (QEMU Cortex-M or `-m32`). Cross-compile with `arm-none-eabi-gcc` and fail CI if code size exceeds a per-config budget. Done: CI builds the C tests with `-m32`, and `tests/size/measure_size.sh --check` fails over `tests/size/budget.txt`. QEMU Cortex-M is not used. |
 | 2.5 | **Trained int8 model fixture** | One pinned base/target pair from a real fine-tune, to catch patch-size regressions. No training in CI. |
-| 2.6 | **Port-conformance suite** | A small test program any port can run on-target: erase/write/read semantics, flip atomicity, full apply. |
+| 2.6 | **Port-conformance suite** | A small test program any port can run on-target: erase/write/read semantics, flip atomicity, full apply. Done, except flip atomicity: `tests/conformance/tmd_conformance.c` checks the layout, erase, program and read, the CRC-32, the flip and a full apply, and [porting-guide.md](porting-guide.md) explains it. CI runs it on the NOR test port and the POSIX port, and checks that it catches eight port defects. A flip under power loss needs the hardware; the guide describes the test. |
 
 ## M3 — Honest numbers and documentation
 
@@ -206,7 +206,7 @@ Embed them in the README and the matching docs.
 
 ## Order
 
-M0: 0.1 now, 0.2 once 2.6 exists. M1 and M2 together, tests first. M3 as soon as M1 lands, since the
+M0: 0.1 and 0.2 now (2.6 exists). M1 and M2 together, tests first. M3 as soon as M1 lands, since the
 README is wrong today. Then the Zephyr port and staged apply (4.1–4.3), with the
 per-site recipe (5.2a) and energy measurements (4.9) alongside, because those
 three together answer whether a patch is worth it on a low-rate link. The rest of

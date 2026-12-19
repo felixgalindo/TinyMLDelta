@@ -16,10 +16,10 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the quality bar and
 | `cli/` | PatchGen and the TFLite metadata helper. |
 | `tests/python/` | pytest suite; `applier.py` is a pure-Python reference applier used as the oracle. |
 | `tests/c/` | C unit tests, the integration and fault harnesses, and test ports in `tests/c/ports/`. |
-| `tests/lint/`, `tests/size/`, `tests/fuzz/` | Lint and static-analysis script; Cortex-M4 code-size script and budget; libFuzzer target and seed corpus. |
+| `tests/lint/`, `tests/size/`, `tests/fuzz/`, `tests/conformance/` | Lint and static-analysis script; Cortex-M4 code-size script and budget; libFuzzer target and seed corpus; port-conformance program. |
 | `examples/` | POSIX demo, ESP32 port, UNO Q demo, envelope and I/O-schema reference code. |
 | `bench/` | Patch-size benchmarks. |
-| `docs/` | Design notes, roadmap, draw.io diagrams. |
+| `docs/` | Design notes, porting guide, roadmap, draw.io diagrams. |
 
 ## Commands
 
@@ -45,7 +45,8 @@ Run the tests before and after a change, and report the counts.
   cannot overflow, before use.
 - Changing the wire format or `tmd_ports_t` affects every port and deployed
   device: call it out explicitly in the pull request, and update
-  `docs/wire-format.md` for a wire-format change.
+  `docs/wire-format.md` for a wire-format change, or `docs/porting-guide.md`
+  and `tests/conformance/` for a `tmd_ports_t` change.
 - Every number in a document must come from a committed script, with the
   command next to it.
 - Update the affected documentation and `CHANGELOG.md` in the same change.

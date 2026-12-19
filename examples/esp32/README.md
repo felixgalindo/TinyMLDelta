@@ -8,7 +8,10 @@ index in NVS.
 > **Reference port — validate on hardware.** This is written against the
 > documented ESP-IDF API and structured like the tested POSIX port, but has not
 > yet been run on a device. Verify `esp_partition` write/erase alignment and NVS
-> behaviour on real hardware before production use.
+> behaviour on real hardware before production use. The port-conformance
+> program ([docs/porting-guide.md](../../docs/porting-guide.md)) checks the
+> flash calls and the slot flip on a development board; the flip under power
+> loss needs a separate test, described in the guide.
 
 ## Files
 
