@@ -57,4 +57,10 @@ if [ -n "$san_c" ]; then
 else
   PY="$PY" "$HERE/c/run_fault_tests.sh"
 fi
+echo; echo "== Fuzz target: seed corpus replay (CI also fuzzes with libFuzzer) =="
+if [ -n "$san_c" ]; then
+  CFLAGS="$san_c" CXXFLAGS="$san_cxx" PY="$PY" "$ROOT/tests/fuzz/run_fuzz.sh"
+else
+  PY="$PY" "$ROOT/tests/fuzz/run_fuzz.sh"
+fi
 echo; echo "ALL LOCAL TESTS PASSED"

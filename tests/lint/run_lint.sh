@@ -43,9 +43,10 @@ missing() {
   echo "skipped: $1 not found"
 }
 
-# Formatted code: C and C++ in runtime/ and tests/c/, Python in cli/, tests/
-# and bench/. examples/ keep their own style.
-FORMAT_C_FILES="$(git ls-files -- 'runtime/*.[ch]' 'tests/c/*.[ch]' 'tests/c/*.cpp')"
+# Formatted code: C and C++ in runtime/, tests/c/ and tests/fuzz/, Python in
+# cli/, tests/ and bench/. examples/ keep their own style. New files count once
+# they are added to git.
+FORMAT_C_FILES="$(git ls-files -- 'runtime/*.[ch]' 'tests/c/*.[ch]' 'tests/c/*.cpp' 'tests/fuzz/*.cpp')"
 FORMAT_PY_DIRS="cli tests bench"
 
 echo "== format check (clang-format, ruff format) =="
