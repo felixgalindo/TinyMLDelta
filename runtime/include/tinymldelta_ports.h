@@ -152,7 +152,25 @@ typedef struct {
       /**< Return current active model slot: 0 = A, 1 = B. */
 
   bool (*set_active_slot)(uint8_t idx);
-      /**< Atomically commit slot A/B selection. Called AFTER a successful patch. */
+      /**< Make slot idx the active one. The core calls it once per apply, after
+           the inactive slot is built and has passed the target digest check,
+           so at that moment both slots hold a complete model. The core never
+           writes the active slot.
+           The flip contract:
+             - A true return means the new value is stored durably.
+             - If power fails during the call, get_active_slot() must still
+               work at the next boot and return 0 or 1, without faulting.
+               Either answer is safe, because both slots are complete.
+             - On flash with ECC, a half-programmed word can raise an ECC
+               error when it is read; get_active_slot() must avoid or catch
+               that rather than fault.
+           On a false return the core reports TMD_STATUS_ERR_FLASH; the
+           application should then ask get_active_slot() which slot is active
+           rather than assume the old one.
+           Examples: rename a fully written temporary file over the marker
+           (POSIX); write a sequence-numbered record to one of two marker
+           sectors and pick the valid one with the higher number at boot; or
+           let the bootloader's own swap or confirm mechanism do it. */
 
   /* -------------------- Journal (reserved) -------------------- */
 #if TMD_FEAT_JOURNAL

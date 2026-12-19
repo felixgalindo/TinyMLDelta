@@ -20,7 +20,9 @@
  *  - active_slot.txt
  *      A one-byte text file storing '0' or '1' to indicate which slot is
  *      currently active. The TinyMLDelta runtime uses this to determine
- *      the "source" slot (A or B) and which slot to patch into.
+ *      the "source" slot (A or B) and which slot to patch into. It is
+ *      replaced atomically (temporary file, then rename), as the flip
+ *      contract in tinymldelta_ports.h requires.
  *
  * This POSIX port is purely for demos and tests; real MCU ports should
  * enforce flash geometry, erase block sizes, alignment rules, and wear
@@ -29,10 +31,14 @@
  * -----------------------------------------------------------------------------
  */
 
+#define _POSIX_C_SOURCE 200809L /* fileno, fsync, open */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "tinymldelta_ports.h"
 #include "flash_layout.h"
@@ -204,19 +210,67 @@ static uint8_t posix_get_active_slot(void) {
 }
 
 /**
+ * @brief Flush the directory that holds path, so a rename in it is durable.
+ */
+static bool sync_parent_dir(const char* path) {
+  char dir[1024];
+  const char* slash = strrchr(path, '/');
+  size_t len = slash ? (size_t)(slash - path) : 0u;
+  if (!slash) {
+    dir[0] = '.';
+    len = 1u;
+  } else if (len == 0u) {
+    dir[0] = '/'; /* "/name": the root directory */
+    len = 1u;
+  } else if (len < sizeof(dir)) {
+    memcpy(dir, path, len);
+  } else {
+    return false;
+  }
+  dir[len] = '\0';
+  int fd = open(dir, O_RDONLY);
+  if (fd < 0) {
+    return false;
+  }
+  bool ok = fsync(fd) == 0;
+  return (close(fd) == 0) && ok;
+}
+
+/**
  * @brief Persist the active slot index (0 or 1) into active_slot.txt.
+ *
+ * Meets the flip contract in tinymldelta_ports.h:
+ *   1. flash.bin is synced first, so the new slot is on disk before the
+ *      marker points at it;
+ *   2. the new value goes to a temporary file, which is synced and then
+ *      renamed over the marker. rename() replaces the file atomically, so
+ *      after a power loss the marker holds the old value or the new one;
+ *   3. the directory is synced, so the rename itself is on disk before this
+ *      returns true.
  */
 static bool posix_set_active_slot(uint8_t idx) {
+  char tmp[1024];
   if (!g_active_slot_path) {
     return false;
   }
-  FILE* f = fopen(g_active_slot_path, "wb");
+  if (g_flash_fp && (fflush(g_flash_fp) != 0 || fsync(fileno(g_flash_fp)) != 0)) {
+    return false;
+  }
+  int n = snprintf(tmp, sizeof(tmp), "%s.tmp", g_active_slot_path);
+  if (n < 0 || (size_t)n >= sizeof(tmp)) {
+    return false;
+  }
+  FILE* f = fopen(tmp, "wb");
   if (!f) {
     return false;
   }
-  fputc(idx ? '1' : '0', f);
-  fclose(f);
-  return true;
+  bool ok = fputc(idx ? '1' : '0', f) != EOF && fflush(f) == 0 && fsync(fileno(f)) == 0;
+  ok = (fclose(f) == 0) && ok;
+  if (!ok || rename(tmp, g_active_slot_path) != 0) {
+    remove(tmp);
+    return false;
+  }
+  return sync_parent_dir(g_active_slot_path);
 }
 
 /* -------------------------------------------------------------------------- */

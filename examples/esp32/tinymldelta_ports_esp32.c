@@ -92,6 +92,9 @@ static uint8_t esp32_get_active_slot(void) {
   return idx ? 1 : 0;
 }
 
+/* NVS is designed to survive power loss: after a failed commit the key holds
+ * the old value or the new one, which is the flip contract in
+ * tinymldelta_ports.h. */
 static bool esp32_set_active_slot(uint8_t idx) {
   nvs_handle_t h;
   if (nvs_open("tinymldelta", NVS_READWRITE, &h) != ESP_OK) return false;
