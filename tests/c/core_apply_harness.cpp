@@ -51,49 +51,15 @@
 #else
 #include "tmd_port_ram.h"
 #endif
+#include "harness_common.h"
 
 namespace {
-
-#ifdef TMD_TEST_PORT_NOR
-const uint8_t* slot_bytes(uint8_t idx) { return tmd_nor_slot(idx); }
-uint8_t active_slot() { return tmd_nor_active(); }
-#else
-const uint8_t* slot_bytes(uint8_t idx) { return tmd_mem_slot(idx); }
-uint8_t active_slot() { return tmd_mem_active(); }
-#endif
-
-const char* const kStatusNames[] = {"OK",          "PARAM",     "HDR",
-                                    "INTEGRITY",   "GUARDRAIL", "FLASH",
-                                    "UNSUPPORTED", "SIGNATURE", "INTERNAL"};
-const int kStatusCount = (int)(sizeof(kStatusNames) / sizeof(kStatusNames[0]));
-
-const char* status_name(int st) {
-  return (st >= 0 && st < kStatusCount) ? kStatusNames[st] : "?";
-}
 
 int parse_status(const char* s) {
   for (int i = 0; i < kStatusCount; ++i) {
     if (strcmp(s, kStatusNames[i]) == 0) return i;
   }
   return -1;
-}
-
-std::vector<unsigned char> read_file(const char* path) {
-  FILE* f = fopen(path, "rb");
-  if (!f) {
-    perror(path);
-    exit(2);
-  }
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  std::vector<unsigned char> buf(n > 0 ? (size_t)n : 0);
-  if (n > 0 && fread(buf.data(), 1, (size_t)n, f) != (size_t)n) {
-    perror("read");
-    exit(2);
-  }
-  fclose(f);
-  return buf;
 }
 
 int usage(const char* prog) {
@@ -105,68 +71,13 @@ int usage(const char* prog) {
   return 2;
 }
 
-/*
- * Apply one patch and check the slot invariants. Returns the core's status, or
- * -1 if an invariant broke (the reason is printed).
- */
-#ifdef TMD_TEST_PORT_NOR
-bool g_no_writes = false;
-#endif
-
-int apply_checked(const std::vector<unsigned char>& patch, size_t slot) {
-  uint8_t src = active_slot();
-  std::vector<uint8_t> src_before(slot_bytes(src), slot_bytes(src) + slot);
-#ifdef TMD_TEST_PORT_NOR
-  tmd_nor_stats before = tmd_nor_get_stats();
-#endif
-
-  int st = (int)tmd_apply_patch_from_memory(patch.data(), patch.size());
-
-  bool ok = true;
-  if (memcmp(src_before.data(), slot_bytes(src), slot) != 0) {
-    fprintf(stderr, "check failed: the source slot %u was modified\n", (unsigned)src);
-    ok = false;
-  }
-  uint8_t want_active = (st == TMD_STATUS_OK) ? (uint8_t)(1 - src) : src;
-  if (active_slot() != want_active) {
-    fprintf(stderr, "check failed: active slot is %u, expected %u after status %s\n",
-            (unsigned)active_slot(), (unsigned)want_active, status_name(st));
-    ok = false;
-  }
-#ifdef TMD_TEST_PORT_NOR
-  const tmd_nor_stats& after = tmd_nor_get_stats();
-  size_t per_slot = slot / g_nor_cfg.sector_size;
-  for (size_t s = 0; s < after.erases.size(); ++s) {
-    bool in_src = (s / per_slot) == src;
-    uint32_t erased = after.erases[s] - before.erases[s];
-    uint32_t programmed = after.programs[s] - before.programs[s];
-    if (in_src && (erased != 0 || programmed != 0)) {
-      fprintf(stderr,
-              "check failed: source slot sector %zu erased %u, programmed %u times\n", s,
-              erased, programmed);
-      ok = false;
-    }
-    if (erased > 1) {
-      fprintf(stderr, "check failed: sector %zu erased %u times in one apply\n", s,
-              erased);
-      ok = false;
-    }
-    if (g_no_writes && (erased != 0 || programmed != 0)) {
-      fprintf(stderr, "check failed: sector %zu erased %u, programmed %u times\n", s,
-              erased, programmed);
-      ok = false;
-    }
-  }
-#endif
-  return ok ? st : -1;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
   int expect = TMD_STATUS_OK;
   const char* then_path = nullptr;
   bool retry = false;
+  bool no_writes = false;
 #ifdef TMD_TEST_PORT_NOR
   tmd_nor_config cfg;
   const char* old_path = nullptr;
@@ -183,7 +94,7 @@ int main(int argc, char** argv) {
     if (opt == "--lenient" || opt == "--no-writes") {
 #ifdef TMD_TEST_PORT_NOR
       if (opt == "--lenient") cfg.lenient = true;
-      if (opt == "--no-writes") g_no_writes = true;
+      if (opt == "--no-writes") no_writes = true;
       continue;
 #else
       return usage(argv[0]);
@@ -243,19 +154,19 @@ int main(int argc, char** argv) {
   g_layout.write_block = ram_write_block;
 #endif
 
-  int st = apply_checked(patch, slot);
+  int st = apply_checked(patch.data(), patch.size(), slot, no_writes);
   if (retry && st >= 0) {
     if (st != expect || st == TMD_STATUS_OK) {
       fprintf(stderr, "first apply returned %s, expected %s before the retry\n",
               status_name(st), status_name(expect));
       return 1;
     }
-    st = apply_checked(patch, slot);
+    st = apply_checked(patch.data(), patch.size(), slot, no_writes);
     expect = TMD_STATUS_OK;
   }
   if (then_path && st == TMD_STATUS_OK) {
     patch = read_file(then_path);
-    st = apply_checked(patch, slot);
+    st = apply_checked(patch.data(), patch.size(), slot, no_writes);
   } else if (then_path) {
     fprintf(stderr, "first patch failed (%s), --then patch not applied\n",
             status_name(st));
