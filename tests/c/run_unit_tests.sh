@@ -22,7 +22,7 @@ fi
 # CC, CFLAGS and the warning flags are deliberately unquoted: each may hold
 # several words.
 # shellcheck disable=SC2086
-$CC $CFLAGS $TMD_WARN_CFLAGS -I "$ROOT/runtime/include" \
+$CC $CFLAGS $TMD_STD_CFLAGS $TMD_WARN_CFLAGS -I "$ROOT/runtime/include" \
   -o "$WORK/unit_tests" "$HERE/unit_tests.c"
 # shellcheck disable=SC2086
 ${RUNNER:-} "$WORK/unit_tests"

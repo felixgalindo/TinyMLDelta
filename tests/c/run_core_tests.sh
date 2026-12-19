@@ -26,9 +26,9 @@ fi
 INC="-I$ROOT/runtime/include -I$HERE/ports"
 
 echo "[build] compiling core + harness"
-$CC $CFLAGS $TMD_WARN_CFLAGS -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1 $INC \
+$CC $CFLAGS $TMD_STD_CFLAGS $TMD_WARN_CFLAGS -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1 $INC \
   -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/core.o"
-$CXX $CXXFLAGS $TMD_WARN_CXXFLAGS $INC -c "$HERE/core_apply_harness.cpp" -o "$WORK/harness.o"
+$CXX $CXXFLAGS $TMD_STD_CXXFLAGS $TMD_WARN_CXXFLAGS $INC -c "$HERE/core_apply_harness.cpp" -o "$WORK/harness.o"
 $CXX $CXXFLAGS "$WORK/core.o" "$WORK/harness.o" -o "$WORK/core_apply"
 
 gen() {  # gen <kind> <base.bin> <target.bin>

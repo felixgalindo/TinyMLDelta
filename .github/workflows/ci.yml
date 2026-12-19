@@ -49,7 +49,7 @@ jobs:
           set -e
           CFLAGS="$SAN_C" tests/c/run_unit_tests.sh
           for ex in capability_envelope io_schema; do
-            make -C examples/$ex CFLAGS="$SAN_C" test
+            make -C examples/$ex CFLAGS="-Wall -Wextra $SAN_C" test
             make -C examples/$ex clean
           done
           CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_core_tests.sh

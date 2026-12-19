@@ -19,10 +19,12 @@ CXX="${CXX:-c++}"
 MAKE="${MAKE:-make}"
 export CC CXX
 
-san_c="" san_cxx=""
+san_c="" san_cxx="" san_ex=""
 if [ "${SAN:-0}" = "1" ]; then
   s="-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
-  san_c="-std=c99 $s"; san_cxx="-std=c++11 $s"
+  san_c="$s"; san_cxx="$s"
+  # The example Makefiles take CFLAGS whole, so repeat their standard and warnings.
+  san_ex="-std=c99 -Wall -Wextra $s"
 fi
 
 echo "== Python (PatchGen) tests =="
@@ -31,7 +33,7 @@ echo "== Python (PatchGen) tests =="
 echo; echo "== C example self-tests =="
 for ex in capability_envelope io_schema; do
   "$MAKE" -C "$ROOT/examples/$ex" clean >/dev/null 2>&1 || true
-  if [ -n "$san_c" ]; then "$MAKE" -C "$ROOT/examples/$ex" CFLAGS="$san_c" test;
+  if [ -n "$san_ex" ]; then "$MAKE" -C "$ROOT/examples/$ex" CFLAGS="$san_ex" test;
   else "$MAKE" -C "$ROOT/examples/$ex" test; fi
   "$MAKE" -C "$ROOT/examples/$ex" clean >/dev/null 2>&1 || true
 done

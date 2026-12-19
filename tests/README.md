@@ -47,9 +47,10 @@ python -m pytest tests/python -q --cov --cov-config=tests/.coveragerc
 ```
 
 All scripts honour `CC`, `CXX`, `MAKE` and `PY`; `CC` and `CXX` may contain
-arguments, for example `CC="clang -isysroot <sdk>"`. C builds always add the
-strict warning set from `c/common.sh` with `-Werror`, even when you override
-`CFLAGS`.
+arguments, for example `CC="clang -isysroot <sdk>"`. Builds of the core and the C
+tests always add C99 and the strict warning set from `c/common.sh` with
+`-Werror`, even when you override `CFLAGS`. The example self-tests build with
+their own Makefile flags (`-std=c99 -Wall -Wextra`).
 
 ## What CI runs
 
