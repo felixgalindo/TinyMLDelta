@@ -79,11 +79,11 @@ ENC_RAW = 0
 ENC_RLE = 1  # [count][byte], count 0 => 256
 ENC_LZ4 = 2  # raw LZ4 block (device needs TMD_FEAT_LZ4TINY)
 
-# Header flag bit: the patch body is a COPY/ADD opcode stream (structure-aware,
-# serialization-reshuffle-robust) instead of positional overwrite chunks.
+# Header flag bit 0: the body is COPY/ADD records (set in every COPY/ADD patch)
+# instead of positional overwrite chunks.
 FLAG_COPYADD = 0x0001
-OP_ADD = 0  # COPY/ADD: [op u8=0][enc u8][len varint][payload]  -> decode and write at the cursor
-OP_COPY = 1  # COPY/ADD: [op u8=1][src varint][len varint]        -> copy from the active slot
+OP_ADD = 0  # ADD: new bytes at the cursor
+OP_COPY = 1  # COPY: a run of the base at the cursor
 
 #: Max encoded payload per chunk. The chunk `len` field is uint16, so a single
 #: chunk payload may not exceed this. Larger diff regions are split.
@@ -507,6 +507,135 @@ def tlv(tag: int, payload: bytes) -> bytes:
     return struct.pack("<BB", tag & 0xFF, len(payload)) + payload
 
 
+def encode_metadata(req_arena: int, tflm_abi: int, opset_hash: int, io_hash: int) -> bytes:
+    """The metadata TLVs for these values; a value of 0 leaves its TLV out."""
+    meta = bytearray()
+    if req_arena > 0:
+        meta += tlv(TMD_META_REQ_ARENA_BYTES, struct.pack("<I", int(req_arena)))
+    if tflm_abi > 0:
+        meta += tlv(TMD_META_TFLM_ABI, struct.pack("<H", int(tflm_abi & 0xFFFF)))
+    if opset_hash > 0:
+        meta += tlv(TMD_META_OPSET_HASH, struct.pack("<I", int(opset_hash & 0xFFFFFFFF)))
+    if io_hash > 0:
+        meta += tlv(TMD_META_IO_HASH, struct.pack("<I", int(io_hash & 0xFFFFFFFF)))
+    return bytes(meta)
+
+
+# --------------------------------------------------------------------------- #
+#                             Positional writer                               #
+# --------------------------------------------------------------------------- #
+
+
+def build_positional_chunks(
+    base: bytes,
+    target: bytes,
+    use_lz4: bool,
+    lz4_window: int,
+    merge_gap: int = 16,
+    min_chunk: int = 8,
+) -> List[Tuple[int, int, bytes]]:
+    """The positional chunks (offset, encoding, payload) that turn base into target.
+
+    Nearby diffs are merged, very small ones are folded into their predecessor,
+    and each region is split to fit the u16 chunk length (or the LZ4 window when
+    LZ4 is on). Each piece takes the smallest of RAW, RLE and (with use_lz4) LZ4.
+    """
+    diffs = find_diffs(base, target, merge_gap=merge_gap)
+
+    # Coalesce very small diffs into their predecessor if close enough
+    coalesced: List[Tuple[int, bytes]] = []
+    for off, data in diffs:
+        if (
+            coalesced
+            and (len(data) < min_chunk)
+            and (off <= coalesced[-1][0] + len(coalesced[-1][1]) + merge_gap)
+        ):
+            prev_off, prev_data = coalesced[-1]
+            gap = target[prev_off + len(prev_data) : off]
+            coalesced[-1] = (prev_off, prev_data + gap + data)
+        else:
+            coalesced.append((off, data))
+
+    # The chunk `len` field is uint16, so a single encoded payload may not
+    # exceed 65535 bytes. Split large diff regions into <=64 KB sub-chunks
+    # (each written contiguously at off + sub-offset) before encoding. When LZ4
+    # is on, split to the LZ4 window so each block fits the device's decode
+    # buffer.
+    split_win = min(lz4_window, MAX_CHUNK_LEN) if use_lz4 else MAX_CHUNK_LEN
+
+    chunks = []
+    for off, raw in coalesced:
+        for s in range(0, len(raw), split_win):
+            seg = raw[s : s + split_win]
+            enc, data = ENC_RAW, seg  # candidate: raw
+            rle = rle_encode(seg)
+            if len(rle) < len(data):  # candidate: RLE
+                enc, data = ENC_RLE, rle
+            if use_lz4 and lz4_compress is not None:  # candidate: LZ4
+                lz = lz4_compress(seg)
+                if lz is not None and len(lz) < len(data) and len(lz) <= MAX_CHUNK_LEN:
+                    enc, data = ENC_LZ4, lz
+            chunks.append((off + s, enc, data))
+    return chunks
+
+
+def write_positional_patch(
+    out_path: str,
+    base: bytes,
+    target: bytes,
+    chunks: List[Tuple[int, int, bytes]],
+    meta: bytes = b"",
+    algo: int = ALGO_CRC32,
+) -> None:
+    """Write a positional patch atomically.
+
+    The patch is built in a temporary file, re-parsed (validate_patch_file),
+    then renamed onto out_path, so a crash or encoding error never leaves a
+    truncated or corrupt patch there. With ALGO_CRC32 the header carries CRC-32
+    digests and each chunk a CRC of its payload.
+    """
+    if algo == ALGO_CRC32:
+        base_chk = struct.pack("<I", zlib.crc32(base) & 0xFFFFFFFF) + b"\x00" * 28
+        tgt_chk = struct.pack("<I", zlib.crc32(target) & 0xFFFFFFFF) + b"\x00" * 28
+        chunk_has_crc = 1
+    else:
+        base_chk = b"\x00" * 32
+        tgt_chk = b"\x00" * 32
+        chunk_has_crc = 0
+
+    tmp_out = out_path + ".tmp"
+    try:
+        with open(tmp_out, "wb") as out:
+            hdr = struct.pack(
+                HDR_FMT,
+                1,
+                algo,
+                len(chunks),
+                len(base),
+                len(target),
+                base_chk,
+                tgt_chk,
+                len(meta),
+                0,
+            )
+            out.write(hdr)
+            out.write(meta)
+            for off, enc, data in chunks:
+                if len(data) > MAX_CHUNK_LEN:
+                    raise ValueError(f"chunk payload {len(data)} exceeds {MAX_CHUNK_LEN}")
+                chdr = struct.pack(CHUNK_FMT, off, len(data), enc, chunk_has_crc)
+                out.write(chdr)
+                if chunk_has_crc:
+                    out.write(struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF))
+                out.write(data)
+        validate_patch_file(tmp_out, expected_chunks=len(chunks))
+        os.replace(tmp_out, out_path)
+    except BaseException:
+        if os.path.exists(tmp_out):
+            os.remove(tmp_out)
+        raise
+
+
 # --------------------------------------------------------------------------- #
 #                         Debug / header inspection                           #
 # --------------------------------------------------------------------------- #
@@ -597,17 +726,7 @@ def debug_print_patch_header(path: str) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def main() -> None:
-    """CLI entry point for TinyMLDelta patch generator.
-
-    It:
-      1) Reads the base and target model bytes.
-      2) Optionally derives TFLite metadata (arena, ABI, opset, I/O hash) and
-         applies manual metadata overrides.
-      3) Writes COPY/ADD records, or with --format positional computes
-         byte-level diffs (merging nearby runs) for a positional patch.
-      4) Encodes everything into the TinyMLDelta patch wire format.
-    """
+def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="TinyMLDelta patch generator (TFLite-first).")
     ap.add_argument("base", help="base .tflite path (or any binary)")
     ap.add_argument("target", help="target .tflite path (or any binary)")
@@ -692,8 +811,21 @@ def main() -> None:
         default=None,
         help="I/O shape/type hash (u32)",
     )
+    return ap
 
-    args = ap.parse_args()
+
+def main(argv: Optional[List[str]] = None) -> None:
+    """CLI entry point for TinyMLDelta patch generator.
+
+    It:
+      1) Reads the base and target model bytes.
+      2) Optionally derives TFLite metadata (arena, ABI, opset, I/O hash) and
+         applies manual metadata overrides.
+      3) Writes COPY/ADD records, or, with --format positional, positional
+         chunks (write_positional_patch).
+    """
+    ap = _build_parser()
+    args = ap.parse_args(argv)
     if args.copy_add:
         ap.error(
             "--copy-add was removed: the COPY/ADD format, the default, has "
@@ -737,17 +869,7 @@ def main() -> None:
     tflm_abi = args.tflm_abi if args.tflm_abi is not None else (auto_abi or 0)
     opset = args.opset_hash if args.opset_hash is not None else (auto_opset or 0)
     io_hash = args.io_hash if args.io_hash is not None else (auto_io or 0)
-
-    #    Build the TLVs. Both patch formats carry them.
-    meta = bytearray()
-    if req_arena and req_arena > 0:
-        meta += tlv(TMD_META_REQ_ARENA_BYTES, struct.pack("<I", int(req_arena)))
-    if tflm_abi and tflm_abi > 0:
-        meta += tlv(TMD_META_TFLM_ABI, struct.pack("<H", int(tflm_abi & 0xFFFF)))
-    if opset and opset > 0:
-        meta += tlv(TMD_META_OPSET_HASH, struct.pack("<I", int(opset & 0xFFFFFFFF)))
-    if io_hash and io_hash > 0:
-        meta += tlv(TMD_META_IO_HASH, struct.pack("<I", int(io_hash & 0xFFFFFFFF)))
+    meta = encode_metadata(req_arena, tflm_abi, opset, io_hash)
 
     # 3) The COPY/ADD format: COPY/ADD records, compressed ADD payloads.
     if args.format == "copyadd":
@@ -756,7 +878,7 @@ def main() -> None:
             args.out,
             base,
             target,
-            meta=bytes(meta),
+            meta=meta,
             use_lz4=use_lz4,
             lz4_window=args.lz4_window,
         )
@@ -770,107 +892,33 @@ def main() -> None:
         _print_auto_meta(args, req_arena, tflm_abi, opset, io_hash)
         return
 
-    # 4) Positional patch: compute raw diffs
-    diffs = find_diffs(base, target, merge_gap=args.merge_gap)
-
-    # 5) Coalesce very small diffs into their predecessor if close enough
-    coalesced: List[Tuple[int, bytes]] = []
-    for off, data in diffs:
-        if (
-            coalesced
-            and (len(data) < args.min_chunk)
-            and (off <= coalesced[-1][0] + len(coalesced[-1][1]) + args.merge_gap)
-        ):
-            prev_off, prev_data = coalesced[-1]
-            gap = target[prev_off + len(prev_data) : off]
-            coalesced[-1] = (prev_off, prev_data + gap + data)
-        else:
-            coalesced.append((off, data))
-    diffs = coalesced
-
-    # 6) Header digests
-    if args.algo == "crc32":
-        base_chk = struct.pack("<I", zlib.crc32(base) & 0xFFFFFFFF) + b"\x00" * 28
-        tgt_chk = struct.pack("<I", zlib.crc32(target) & 0xFFFFFFFF) + b"\x00" * 28
-        algo = ALGO_CRC32
-        chunk_has_crc = 1
-    else:
-        base_chk = b"\x00" * 32
-        tgt_chk = b"\x00" * 32
-        algo = ALGO_NONE
-        chunk_has_crc = 0
-
-    v = 1
-    meta_len = len(meta)
-    flags = 0
-
-    # 7) Encode chunks with optional RLE.
-    #    The chunk `len` field is uint16, so a single encoded payload may not
-    #    exceed 65535 bytes. Split large diff regions into <=64 KB sub-chunks
-    #    (each written contiguously at off + sub-offset) before encoding.
+    # 4) Positional patch
     use_lz4 = bool(args.lz4)
-    # When LZ4 is on, split to the LZ4 window so each block fits the device's
-    # decode buffer; otherwise split to the uint16 chunk-length cap.
-    split_win = min(args.lz4_window, MAX_CHUNK_LEN) if use_lz4 else MAX_CHUNK_LEN
-
-    chunks = []
-    for off, raw in diffs:
-        for s in range(0, len(raw), split_win):
-            seg = raw[s : s + split_win]
-            enc, data = ENC_RAW, seg  # candidate: raw
-            rle = rle_encode(seg)
-            if len(rle) < len(data):  # candidate: RLE
-                enc, data = ENC_RLE, rle
-            if use_lz4 and lz4_compress is not None:  # candidate: LZ4
-                lz = lz4_compress(seg)
-                if lz is not None and len(lz) < len(data) and len(lz) <= MAX_CHUNK_LEN:
-                    enc, data = ENC_LZ4, lz
-            chunks.append((off + s, enc, data))
-
-    # 8) Write final patch atomically: build into a temp file, validate it
-    #    re-parses cleanly, then os.replace() onto the destination. A crash or
-    #    encoding error never leaves a truncated/corrupt patch at args.out.
-    tmp_out = args.out + ".tmp"
-    try:
-        with open(tmp_out, "wb") as out:
-            hdr = struct.pack(
-                HDR_FMT,
-                v,
-                algo,
-                len(chunks),
-                len(base),
-                len(target),
-                base_chk,
-                tgt_chk,
-                meta_len,
-                flags,
-            )
-            out.write(hdr)
-            if meta_len:
-                out.write(meta)
-            for off, enc, data in chunks:
-                if len(data) > MAX_CHUNK_LEN:
-                    raise ValueError(f"chunk payload {len(data)} exceeds {MAX_CHUNK_LEN}")
-                chdr = struct.pack(CHUNK_FMT, off, len(data), enc, chunk_has_crc)
-                out.write(chdr)
-                if chunk_has_crc:
-                    out.write(struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF))
-                out.write(data)
-        validate_patch_file(tmp_out, expected_chunks=len(chunks))
-        os.replace(tmp_out, args.out)
-    except BaseException:
-        if os.path.exists(tmp_out):
-            os.remove(tmp_out)
-        raise
+    chunks = build_positional_chunks(
+        base,
+        target,
+        use_lz4=use_lz4,
+        lz4_window=args.lz4_window,
+        merge_gap=args.merge_gap,
+        min_chunk=args.min_chunk,
+    )
+    write_positional_patch(
+        args.out,
+        base,
+        target,
+        chunks,
+        meta=meta,
+        algo=ALGO_CRC32 if args.algo == "crc32" else ALGO_NONE,
+    )
 
     print(f"TinyMLDelta patch written: {args.out}")
     print(
         f"Chunks: {len(chunks)}  "
         f"Encoded bytes: {sum(len(d) for _, _, d in chunks)}  "
-        f"Meta: {meta_len} bytes"
+        f"Meta: {len(meta)} bytes"
     )
 
-    # 9) Debug header dump (so you can see what runtime will parse)
+    # Debug header dump (so you can see what runtime will parse)
     debug_print_patch_header(args.out)
 
     _print_auto_meta(args, req_arena, tflm_abi, opset, io_hash)
