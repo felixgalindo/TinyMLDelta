@@ -25,11 +25,13 @@ can be reproduced locally.
 | `c/ports/tmd_port_ram.h` | RAM-backed test port, for positional patches, which rewrite bytes in place |
 | `c/common.sh` | Shared compiler settings and the strict warning set |
 | `lint/run_lint.sh` | Format check (clang-format, ruff format), ruff, mypy, clang-tidy and cppcheck |
-| `size/measure_size.sh` | Core code size on Cortex-M4 per feature configuration; `--check` fails over `size/budget.txt` |
-| `size/budget.txt` | The largest allowed code size of each configuration: 2,048 B for the defaults and 2,560 B with LZ4, and for the others a multiple of 256 B with 12% to 17% headroom over their size when the budget was set |
-| `python/test_size_budget.py` | The budget check: within the committed budget, over it, a configuration without one, an unknown one, a missing size tool, and a malformed budget file (needs `arm-none-eabi-gcc`) |
+| `size/measure_size.sh` | Core code size and peak stack on Cortex-M4 per feature configuration; `--check` fails over `size/budget.txt` |
+| `size/stack_usage.py` | Peak stack from gcc's call graph (`-fcallgraph-info=su`): the deepest path from each entry point; fails on recursion or a frame that is not static |
+| `size/budget.txt` | The largest allowed code size of each configuration (2,048 B for the defaults and 2,560 B with LZ4, and for the others a multiple of 256 B with 11% to 18% headroom over their size when the budget was set) and its largest allowed peak stack |
+| `python/test_size_budget.py` | The budget check: within the committed budgets, over the code or the stack budget, a configuration without either, an unknown one, a stack without a bound, a missing size tool, and a malformed budget file (needs `arm-none-eabi-gcc`) |
+| `python/test_stack_usage.py` | The peak-stack sum on small call graphs, one rule each (deepest path, calls not counted, recursion, dynamic frames, a missing entry), then on the core (needs `arm-none-eabi-gcc`) |
 | `python/test_diagrams.py` | The diagrams in `docs/diagrams/`: one `.drawio.svg` per diagram, with an uncompressed embedded source, plain-text labels and a white background, each shown in the README or a document; the wire-format diagram's numbers against PatchGen and `tinymldelta_internal.h`; the apply-flow diagram's statuses against those the core returns, step by step for the digest checks and the build |
-| `python/test_readme_numbers.py` | The README's numbers: its patch-size table, the model and metadata sizes its prose gives and the demo output it shows, against PatchGen on the committed `examples/modelgen/` models (needs `tflite`); that `make_models.py` reproduces those models (needs the TensorFlow version `examples/modelgen/README.md` names); and its footprint table against `measure_size.sh` when the compiler is the version the README names (`README_FOOTPRINT_REQUIRED=1` makes another version a failure) |
+| `python/test_readme_numbers.py` | The README's numbers: its patch-size table, the model and metadata sizes its prose gives and the demo output it shows, against PatchGen on the committed `examples/modelgen/` models (needs `tflite`); that `make_models.py` reproduces those models (needs the TensorFlow version `examples/modelgen/README.md` names); and its footprint table (code, data and peak stack) against `measure_size.sh` when the compiler is the version the README names (`README_FOOTPRINT_REQUIRED=1` makes another version a failure) |
 | `fuzz/fuzz_apply.cpp` | libFuzzer target on the apply entry points (NOR port, default features and LZ4). Input: options, base, patch; an option recomputes the trailer CRC, and another also applies the patch through `tmd_apply()` from a staged source. Aborts on a failed slot check, a flash call the port refused, an unknown status, a success whose slot does not match the target digest, a staged read outside the patch, or a staged apply that ends differently from the apply from memory |
 | `fuzz/make_corpus.py` | 56 deterministic seeds: PatchGen patches and every COPY/ADD case of `c/craft_patch.py` up to 64 KiB, most also applied from a staged source |
 | `fuzz/run_fuzz.sh` | Replays the seeds without libFuzzer, or fuzzes for N seconds with clang's libFuzzer |
@@ -44,10 +46,10 @@ exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
 POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
-Current counts: 179 pytest, 103 C unit checks, 230 C integration cases, 32 fault
+Current counts: 192 pytest, 103 C unit checks, 230 C integration cases, 32 fault
 checks (20,882 corrupt patches and 160 power-loss cases), 56 fuzz seeds replayed,
 19 conformance cases, 3 example self-tests. Counted with the `lz4` and `tflite` packages and
-`arm-none-eabi-gcc` installed; without the compiler the 10 budget tests and the
+`arm-none-eabi-gcc` installed; without the compiler the 16 budget tests and the
 README footprint test skip, and the footprint test also skips unless the
 compiler is arm-none-eabi-gcc 14.2.1, as in CI. The model test runs only with
 TensorFlow 2.21.0, which CI does not install.
@@ -67,7 +69,7 @@ Then:
 tests/run_all.sh                       # everything
 SAN=1 tests/run_all.sh                 # C tests under ASan + UBSan
 tests/lint/run_lint.sh                 # format check, lint and static analysis
-tests/size/measure_size.sh --check     # sizes and budget; needs arm-none-eabi-gcc
+tests/size/measure_size.sh --check     # sizes, peak stack and budgets; needs arm-none-eabi-gcc
 tests/fuzz/run_fuzz.sh 60              # fuzz for 60 s; needs clang with libFuzzer
 python -m pytest tests/python -q --cov --cov-config=tests/.coveragerc
 ```
@@ -88,7 +90,7 @@ their own Makefile flags (`-std=c99 -Wall -Wextra`).
 | `c-coverage` | unit, integration and fault tests built `--coverage`; gcovr HTML artifact; fails below 70% core line coverage |
 | `lint` | `tests/lint/run_lint.sh` with every tool required |
 | `c-32bit` | unit, integration, fault and conformance tests built `-m32`, so `size_t` is 32 bits as on the device |
-| `size` | the core cross-compiled for Cortex-M4 in every configuration with the strict warnings; fails over `tests/size/budget.txt` or when the README's footprint table does not match |
+| `size` | the core cross-compiled for Cortex-M4 in every configuration with the strict warnings; fails over a code or stack budget in `tests/size/budget.txt` or when the README's footprint table does not match |
 | `fuzz` | `fuzz/run_fuzz.sh 60`: libFuzzer with ASan and UBSan from the seed corpus; uploads any crash input |
 
 ## Notes

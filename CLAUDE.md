@@ -16,7 +16,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the quality bar and
 | `cli/` | PatchGen and the TFLite metadata helper. |
 | `tests/python/` | pytest suite; `applier.py` is a pure-Python reference applier used as the oracle. |
 | `tests/c/` | C unit tests, the integration and fault harnesses, and test ports in `tests/c/ports/`. |
-| `tests/lint/`, `tests/size/`, `tests/fuzz/`, `tests/conformance/` | Lint and static-analysis script; Cortex-M4 code-size script and budget; libFuzzer target and seed corpus; port-conformance program. |
+| `tests/lint/`, `tests/size/`, `tests/fuzz/`, `tests/conformance/` | Lint and static-analysis script; Cortex-M4 code-size and peak-stack script and budgets; libFuzzer target and seed corpus; port-conformance program. |
 | `examples/` | POSIX demo, ESP32 port, UNO Q demo, envelope and I/O-schema reference code. |
 | `bench/` | Patch-size benchmarks. |
 | `docs/` | Design notes, porting guide, roadmap; diagrams in `docs/diagrams/` as `.drawio.svg` (conventions in its README, checked by `tests/python/test_diagrams.py`). |
@@ -27,7 +27,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the quality bar and
 tests/run_all.sh                    # every test suite; honours CC, CXX, MAKE, PY
 SAN=1 tests/run_all.sh              # C tests under ASan and UBSan
 tests/lint/run_lint.sh              # format check, ruff, mypy, clang-tidy, cppcheck
-tests/size/measure_size.sh --check  # core size on Cortex-M4 against tests/size/budget.txt
+tests/size/measure_size.sh --check  # core size and peak stack on Cortex-M4 against tests/size/budget.txt
 tests/fuzz/run_fuzz.sh 60           # fuzz the apply entry points (clang with libFuzzer)
 ```
 

@@ -9,6 +9,12 @@ and releases will be tagged with a stated wire-format compatibility policy
 
 ### Added
 
+- Peak stack per build (roadmap 3.4): `tests/size/measure_size.sh` reports the
+  deepest call path from `tmd_apply()` or `tmd_apply_patch_from_memory()`,
+  summed from gcc's `-fcallgraph-info=su` by `tests/size/stack_usage.py`, in
+  the README's footprint table, and `tests/size/budget.txt` gives each build a
+  stack budget. A stack with no bound (recursion, or a frame that is not
+  static) fails the check.
 - `tmd_apply()` and `tmd_patch_src_t` (roadmap 4.2): the core reads the patch
   through a callback, a `TMD_READ_SZ` (default 64 B) buffer at a time, so a
   patch can be applied from a flash partition or a file without holding it in

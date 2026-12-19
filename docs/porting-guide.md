@@ -109,7 +109,7 @@ patch before it erases anything.
 |---|---|---|
 | `TMD_FEAT_LZ4TINY` | 0 | 1 to apply LZ4 payloads (PatchGen `--lz4`); costs a 4 KiB static window. |
 | `TMD_FEAT_LEGACY_CHUNKS` | 0 | 1 only on RAM-like storage that can rewrite bytes in place, to apply positional patches. |
-| `TMD_SCRATCH_SZ` | 1024 | The write block must divide it. |
+| `TMD_SCRATCH_SZ` | 1024 | The apply's work buffer, on the stack, and most of its peak stack (README, "Footprint"). The write block must divide it. |
 | `TMD_READ_SZ` | 64 | Larger, for fewer `read()` calls when `tmd_apply()` reads from slow storage. |
 | `TMD_REQUIRE_META` | 0 | Name the metadata tags a patch must carry, so the guardrails cannot be skipped. |
 | `TMD_FIRMWARE_ARENA_BYTES`, `TMD_FIRMWARE_TFLM_ABI` | see `tinymldelta_config.h` | Your application's tensor arena and TFLite schema version. |

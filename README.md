@@ -48,24 +48,27 @@ Patch applied successfully.
 
 ### Footprint
 
-The core's code and static data on Cortex-M4 (`-mcpu=cortex-m4 -mthumb -Os`),
-from `tests/size/measure_size.sh` with arm-none-eabi-gcc 14.2.1, the compiler
-CI uses; other compilers give somewhat different sizes. CI checks this table
-(`tests/python/test_readme_numbers.py`) and fails any build over its budget in
-`tests/size/budget.txt`.
+The core's code, static data and peak stack on Cortex-M4
+(`-mcpu=cortex-m4 -mthumb -Os`), from `tests/size/measure_size.sh` with
+arm-none-eabi-gcc 14.2.1, the compiler CI uses; other compilers give somewhat
+different sizes. CI checks this table (`tests/python/test_readme_numbers.py`)
+and fails any build over its budgets in `tests/size/budget.txt`.
 
-| Build | Code | Read-only data | Static RAM | Build flags |
-|-------|-----:|---------------:|-----------:|-------------|
-| defaults: COPY/ADD, RAW and RLE, CRC32, logging off | 1,904 B | 9 B | 0 B | none |
-| defaults + LZ4 | 2,296 B | 9 B | 4,096 B | `-DTMD_FEAT_LZ4TINY=1` |
-| COPY/ADD and positional chunks | 2,440 B | 9 B | 0 B | `-DTMD_FEAT_LEGACY_CHUNKS=1` |
-| positional chunks only | 1,356 B | 9 B | 0 B | `-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1` |
-| logging on | 2,920 B | 2,007 B | 0 B | `-DTMD_FEAT_LOG=1` |
+| Build | Code | Read-only data | Static RAM | Peak stack | Build flags |
+|-------|-----:|---------------:|-----------:|-----------:|-------------|
+| defaults: COPY/ADD, RAW and RLE, CRC32, logging off | 1,904 B | 9 B | 0 B | 1,360 B | none |
+| defaults + LZ4 | 2,296 B | 9 B | 4,096 B | 1,360 B | `-DTMD_FEAT_LZ4TINY=1` |
+| COPY/ADD and positional chunks | 2,440 B | 9 B | 0 B | 1,360 B | `-DTMD_FEAT_LEGACY_CHUNKS=1` |
+| positional chunks only | 1,356 B | 9 B | 0 B | 1,296 B | `-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1` |
+| logging on | 2,920 B | 2,007 B | 0 B | 1,368 B | `-DTMD_FEAT_LOG=1` |
 
-The static RAM with LZ4 is the decoder's window. During an apply the core
-also uses stack, including a `TMD_SCRATCH_SZ` buffer (1,024 B by default) and
-a `TMD_READ_SZ` patch read buffer (64 B by default); peak stack is not
-measured yet (roadmap 3.4).
+The static RAM with LZ4 is the decoder's window. Peak stack is the deepest
+call path from `tmd_apply()` or `tmd_apply_patch_from_memory()`, from gcc's
+call graph (`-fcallgraph-info=su`, summed by `tests/size/stack_usage.py`).
+Most of it is the `TMD_SCRATCH_SZ` work buffer (1,024 B by default) and the
+`TMD_READ_SZ` patch read buffer (64 B by default). It does not count the
+port's functions, the patch source's `read()` or `memcpy`/`memset`, which use
+stack on top of it.
 
 ### Arduino UNO Q — live temperature anomaly demo
 
