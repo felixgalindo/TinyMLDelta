@@ -123,11 +123,11 @@ static void tmd_nor_setup(const tmd_nor_config& cfg, const uint8_t* base, size_t
   g_nor_layout.write_block = cfg.write_block;
 }
 
-static const uint8_t* tmd_nor_slot(uint8_t idx) {
+static inline const uint8_t* tmd_nor_slot(uint8_t idx) {
   return g_nor_mem.data() + (idx == 0 ? 0u : g_nor_cfg.slot_size);
 }
-static uint8_t tmd_nor_active() { return g_nor_active; }
-static const tmd_nor_stats& tmd_nor_get_stats() { return g_nor_stats; }
+static inline uint8_t tmd_nor_active() { return g_nor_active; }
+static inline const tmd_nor_stats& tmd_nor_get_stats() { return g_nor_stats; }
 
 /* Counts the call; true when fault injection says this call fails. */
 static bool tmd_nor_inject_fault() {
@@ -319,7 +319,11 @@ static const tmd_ports_t g_nor_ports = {
 #endif
 };
 
+/* A program that wraps the port (tests/conformance/nor_main.cpp) defines
+ * TMD_NOR_NO_EXPORTS and exports its own tmd_ports() and tmd_layout(). */
+#ifndef TMD_NOR_NO_EXPORTS
 extern "C" const tmd_ports_t* tmd_ports(void) { return &g_nor_ports; }
 extern "C" const tmd_layout_t* tmd_layout(void) { return &g_nor_layout; }
+#endif
 
 #endif  // TMD_PORT_NOR_H_
