@@ -21,7 +21,7 @@ into a new one — safe, atomic, and guardrail-checked.
 | **Bandwidth reduction** | **99.3%** |
 | Integrity | CRC32 per chunk |
 | Slot strategy | A/B atomic swap |
-| Journal | Crash-safe (power-loss recovery) |
+| Power loss | Running model never written; flip only after the digest check |
 
 A weight-update to a real TFLite sensor model produces a **475-byte patch** instead
 of a **67 KB re-flash**. The entire update, verification, and slot flip runs in
@@ -86,7 +86,9 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
 - POSIX / macOS simulated flash environment
 - CRC32 per-chunk integrity
 - A/B slot atomic updates
-- Crash-safe journaling (power-loss recovery)
+- Power-loss safety: the running model's slot is never written, the slot flips
+  only after the new one passes the target digest check, and an interrupted
+  update is simply applied again
 - Arduino UNO Q (STM32U585 + Zephyr)
 - STM32L4 bare-metal port, tested on a SensorTile (STM32L476JG), in [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md)
 - Edge Impulse SDK integration (external model loading)
@@ -219,7 +221,7 @@ python3 run_demo.py        # train → update → infer
 |---------|----------|---------------|
 | [`examples/posix/`](examples/posix/README.md) | macOS / Linux | Full update flow, no hardware. Model gen → patch → simulated flash → verify. |
 | [`examples/UnoQ_TinyMLDeltaDemo/`](examples/UnoQ_TinyMLDeltaDemo/README.md) | Arduino UNO Q | Live temperature anomaly demo. Two variants: TFLite C API and Edge Impulse SDK. Train → patch → infer. |
-| [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md) | STM32L4 (SensorTile) | Applies patches in the chip's own flash, using a RAM copy of one 2 KiB page, A/B slots and a journal. The host writes the patch over SWD and compares the result byte for byte. |
+| [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md) | STM32L4 (SensorTile) | Applies patches in the chip's own flash, using a RAM copy of one 2 KiB page and A/B slots. The host writes the patch over SWD and compares the result byte for byte. |
 | [`examples/modelgen/`](examples/modelgen/README.md) | PC | Standalone TFLite model generator used by the POSIX demo. |
 
 ---
@@ -299,15 +301,16 @@ TinyMLDelta/
 │   ├── posix/                       No-hardware simulation (macOS/Linux)
 │   │   ├── setup.sh                 Install deps + build
 │   │   ├── run_demo.sh              End-to-end: generate → patch → apply → verify
+│   │   ├── selftest.sh              `make test`: apply and reverse a patch, check the flip
 │   │   ├── README.md
 │   │   ├── demo_apply.c             POSIX patch applier
-│   │   ├── tinymldelta_ports_posix.c POSIX flash/journal/log port
+│   │   ├── tinymldelta_ports_posix.c POSIX flash/marker/log port
 │   │   ├── flash_layout.h           Simulated A/B flash geometry
 │   │   ├── make_flash.py            Build flash.bin with A/B slots
 │   │   └── verify_flash.py          Confirm target model in flash after update
 │   │
 │   ├── stm32l4_sensortile/          STM32L4 bare-metal port (SensorTile), tested on hardware
-│   │   ├── src/tmd_port_stm32l4.c   Flash port: page cache, address check, journal, slot marker
+│   │   ├── src/tmd_port_stm32l4.c   Flash port: page cache, address check, slot marker
 │   │   ├── src/main.c               Boot, find the staged patch, apply it, report
 │   │   ├── tools/tmd_host.py        Provision / stage / run / verify over SWD
 │   │   └── README.md
@@ -344,7 +347,7 @@ TinyMLDelta/
 │   │   ├── tinymldelta.h            Public C API (tmd_apply_patch_from_memory)
 │   │   ├── tinymldelta_config.h     Build-time flags + firmware guardrail config
 │   │   ├── tinymldelta_internal.h   Wire format: tmd_hdr_t, tmd_chunk_hdr_t, TLVs
-│   │   └── tinymldelta_ports.h      Platform abstraction: flash, digest, slots, journal
+│   │   └── tinymldelta_ports.h      Platform abstraction: flash, digest, slots
 │   └── src/
 │       └── tinymldelta_core.c       Platform-agnostic patch engine
 │

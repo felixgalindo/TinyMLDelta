@@ -140,6 +140,12 @@ each flash function. A port-conformance program (roadmap 2.6) will check a
 port on the target; until then, say in the pull request how the port handles
 erase and write granularity, and how you tested it.
 
+The active-slot marker must meet the flip contract documented at
+`set_active_slot` in `tinymldelta_ports.h`: a true return is durable, and after
+a power loss during the flip `get_active_slot()` returns 0 or 1 without
+faulting. A port needs no journal: the core never writes the active slot, so
+an interrupted update is applied again from the start.
+
 ## Report a bug
 
 Use the bug report template and include the platform, the commit, the steps to

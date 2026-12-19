@@ -2,8 +2,8 @@
 
 Reference platform port of the TinyMLDelta core for ESP32 / ESP-IDF. It
 implements the `tmd_ports_t` / `tmd_layout_t` HAL against the ESP-IDF partition
-API, with A/B model slots + journal in a custom flash partition and the
-active-slot index in NVS.
+API, with A/B model slots in a custom flash partition and the active-slot
+index in NVS.
 
 > **Reference port — validate on hardware.** This is written against the
 > documented ESP-IDF API and structured like the tested POSIX port, but has not
@@ -14,7 +14,7 @@ active-slot index in NVS.
 
 | File | Purpose |
 |------|---------|
-| `tinymldelta_ports_esp32.c` | the `tmd_ports_t` implementation (flash/CRC/slots/journal/log) |
+| `tinymldelta_ports_esp32.c` | the `tmd_ports_t` implementation (flash/CRC/slots/log) |
 | `partitions.csv` | example partition table with a `tmd_models` data partition |
 
 ## Layout
@@ -22,11 +22,14 @@ active-slot index in NVS.
 The `tmd_models` partition holds (offsets are partition-relative):
 
 ```
-[ slot A : 256 KiB ][ slot B : 256 KiB ][ journal : 4 KiB ]
+[ slot A : 256 KiB ][ slot B : 256 KiB ]
 ```
 
-Override `TMD_ESP32_SLOT_BYTES` / `TMD_ESP32_META_BYTES` at build time to resize.
-Slots and journal must be 4 KiB-sector aligned (the defaults are).
+Override `TMD_ESP32_SLOT_BYTES` at build time to resize. Slots must be 4 KiB-sector
+aligned (the defaults are). If power fails during an update, slot A or B stays
+active and intact (the active-slot index is only changed after the new slot
+passes the target digest check), and the same patch can be applied again.
+On an encrypted partition set `write_block` in the layout to 16.
 
 ## Use
 

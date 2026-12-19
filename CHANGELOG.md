@@ -23,6 +23,11 @@ and releases will be tagged with a stated wire-format compatibility policy
   integration tests run every COPY/ADD case on it at write blocks 1, 4 and 8,
   over an older model, and as two updates in a row, plus rejection cases built
   by `tests/c/craft_patch.py`.
+- `make test` in `examples/posix/` (`selftest.sh`): applies a patch and its
+  reverse on a temporary flash image and checks the slot marker after each.
+  `tests/run_all.sh` and CI run it.
+- C integration cases that apply a COPY/ADD patch again after a flash failure
+  part-way through the build, as after a reset, and expect the target.
 
 ### Changed
 
@@ -42,11 +47,29 @@ and releases will be tagged with a stated wire-format compatibility policy
   the flip; a mismatch returns `TMD_STATUS_ERR_INTEGRITY`. A `target_len`
   larger than the slot is rejected before anything is written. The Python
   reference applier checks both digests too.
+- `TMD_FEAT_LOG` defaults to 0. The log strings were larger than the rest of
+  the core; build with `-DTMD_FEAT_LOG=1` for diagnostics.
+- `tinymldelta_ports.h` states the flip contract for `set_active_slot`: a true
+  return is durable, and after a power loss during the call
+  `get_active_slot()` must still return 0 or 1 without faulting.
+- The POSIX port writes the slot marker to a temporary file, syncs it, and
+  renames it over `active_slot.txt`, so the marker is never half written and a
+  true return means it is on disk.
+- The STM32L4 port reports a write block of 8. The ESP32 partition table no
+  longer reserves a journal sector.
 
 ### Removed
 
 - `TMD_ALIGN_WRITE`, a config macro nothing used; `tmd_layout_t.write_block`
   replaces it.
+- The per-chunk journal. The core wrote it for every chunk but never resumed
+  from it, so it cost flash erases (a 4 KiB sector per chunk on the ESP32
+  port) for nothing. Recovery needs no journal: the active slot is never
+  written, and an interrupted update is applied again from the start.
+  `TMD_FEAT_JOURNAL` now defaults to 0; the `journal_*` hooks and
+  `tmd_journal_t` stay, unused, for resuming a staged apply (roadmap 4.2), and
+  `tmd_layout_t.meta_addr`/`meta_size` are reserved. The POSIX, ESP32, STM32L4
+  and UNO Q ports drop their journal code.
 
 ### Fixed
 

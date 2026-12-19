@@ -13,7 +13,7 @@ can be reproduced locally.
 | `c/unit_tests.c` | Per-function C unit tests; reaches the core's `static` helpers by including the core source: range check, flash CRC, the COPY/ADD block writer, RLE length and streaming decode, LZ4 block decode, guardrails, signature hook |
 | `c/run_unit_tests.sh` | Builds and runs the unit tests |
 | `c/core_apply_harness.cpp` | Applies one patch, or two in a row (`--then`), through the real C core on a test port. Checks the expected status (`--expect`), that the source slot is never written, and that the active slot moves only on success; NOR options set the write block, an older model in the inactive slot, lenient programming and a failing flash operation |
-| `c/run_core_tests.sh` | Drives the core byte-exact over identical, scattered, growth, shrink, RLE, >64 KB, COPY/ADD and LZ4 cases: each case's own patch type on the RAM port (also with CRC32 compiled out), and its COPY/ADD patch on the NOR port at write blocks 1, 4 and 8 and over an older model. Then two updates in a row, and rejections: wrong base, wrong target digest, oversized target, wrapping record ranges, COPY/ADD records that run past the slot end, a write block that does not divide the slot, positional patches on NOR, flash failures |
+| `c/run_core_tests.sh` | Drives the core byte-exact over identical, scattered, growth, shrink, RLE, >64 KB, COPY/ADD and LZ4 cases: each case's own patch type on the RAM port (also with CRC32 compiled out), and its COPY/ADD patch on the NOR port at write blocks 1, 4 and 8 and over an older model. Then two updates in a row, restarts after a flash failure part-way through a build, and rejections: wrong base, wrong target digest, oversized target, wrapping record ranges, COPY/ADD records that run past the slot end, a write block that does not divide the slot, positional patches on NOR, flash failures |
 | `c/craft_patch.py` | Writes otherwise valid patches with one bad record or header field, for the rejection cases |
 | `c/ports/tmd_port_nor.h` | NOR-flash simulator port: sector erase, whole write blocks, each block programmed once between erases (or AND-programmed in lenient mode); counts erases and programs per sector; fault injection |
 | `c/ports/tmd_port_ram.h` | RAM-backed test port, for positional patches, which rewrite bytes in place |
@@ -23,10 +23,12 @@ can be reproduced locally.
 | `run_all.sh` | Every test suite, as CI runs them (except valgrind) |
 
 The two `examples/*/` reference implementations (`capability_envelope`,
-`io_schema`) also self-test: `make test` exits non-zero on any unexpected
-result, and `run_all.sh` and CI run them.
+`io_schema`) and the POSIX port (`examples/posix/`) also self-test: `make test`
+exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
+POSIX self-test applies a patch and its reverse to a temporary flash image and
+checks the slot marker after each.
 
-Current counts: 26 pytest, 34 C unit checks, 77 C integration cases, 2 example
+Current counts: 26 pytest, 34 C unit checks, 80 C integration cases, 3 example
 self-tests.
 
 ## Run locally

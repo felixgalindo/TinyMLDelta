@@ -35,6 +35,11 @@ Shipped since the previous roadmap:
   digest before the flip (1.1), and no range check can wrap (1.5). A NOR-flash
   simulator test port runs every COPY/ADD case at write blocks 1, 4 and 8
   (2.1, first part).
+- The per-chunk journal is gone (1.6). Recovery needs none: the active slot is
+  never written, and an interrupted build is applied again from the start,
+  which the simulator tests after failures part-way through a build.
+  `tinymldelta_ports.h` states the flip contract, and the POSIX port flips by
+  renaming a fully written temporary file (1.9). Logging defaults to off.
 
 Known problems this roadmap fixes:
 
@@ -42,7 +47,6 @@ Known problems this roadmap fixes:
 |---------|--------|
 | Positional patches write over bytes they already programmed, at any offset and length | They need storage that rewrites bytes in place: RAM, a file, or a port that keeps a page in RAM (`examples/stm32l4_sensortile/`). On NOR flash the write fails or the target digest check rejects the slot, so the patch is refused, not activated; the ESP32 port is affected. PatchGen emits positional patches by default. Fixed by 1.3. |
 | Chunk CRCs cover payloads only | A flipped bit in a chunk header or the patch header goes undetected. |
-| The journal is written per chunk but never used to resume | Extra flash erases for no benefit (the ESP32 port erases a 4 KiB sector per chunk); the documented resume behaviour does not exist. |
 | Guardrails pass when metadata is absent | A patch with no TLVs skips every compatibility check, and PatchGen emits none by default. |
 | The whole patch must be in memory | Unusable when the transport delivers fragments and RAM is small. |
 | The headline patch size comes from a synthetic weight nudge | No committed results from trained, int8-quantized models. |
@@ -97,8 +101,8 @@ rejected on it. M1 is done when format-v2 patches pass the simulator and the
 |---|------|-------|
 | 3.1 | **Re-run the S1–S4 scenarios with the fixed PatchGen and commit the results** | Trained ResNet-8, float32 and int8, with bsdiff and detools baselines. |
 | 3.2 | **Replace the README headline** | Show best case (head-only), typical (fine-tune) and worst case (full re-quantization), and say when a delta does not pay off. |
-| 3.3 | **Correct the README claims** | Flash wear in A/B mode; where the UNO Q demo applies the patch; journaling; the "On the roadmap" list, which this document replaces. Add the storage budget (two slots plus patch staging), which the README does not state. |
-| 3.4 | **Publish measured footprint** | Code size per config and peak stack, from a committed script. First measurement, from `tests/size/measure_size.sh`: code (`.text`) is 912 B with `-DTMD_FEAT_LOG=0`; 1,552 B plus a 4,096 B static window in `.bss` with `-DTMD_FEAT_LOG=0 -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1`; 2,340 B plus 2,623 B of log strings in `.rodata` with the current defaults (logging on). Logging should default to off. |
+| 3.3 | **Correct the README claims** | Flash wear in A/B mode; where the UNO Q demo applies the patch; the "On the roadmap" list, which this document replaces. Add the storage budget (two slots plus patch staging), which the README does not state. |
+| 3.4 | **Publish measured footprint** | Code size per config and peak stack, from a committed script. First measurement, from `tests/size/measure_size.sh`: code (`.text`) is 912 B with `-DTMD_FEAT_LOG=0`; 1,552 B plus a 4,096 B static window in `.bss` with `-DTMD_FEAT_LOG=0 -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1`; 2,340 B plus 2,623 B of log strings in `.rodata` with logging on, then the default. Logging now defaults to off: after 1.6 the defaults measure 988 B. |
 | 3.5 | **Diagrams** | See the diagram section below. |
 
 ## M4 — Zephyr reference on a constrained link
