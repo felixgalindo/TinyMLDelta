@@ -44,12 +44,12 @@ import argparse
 import os
 import struct
 import zlib
-from typing import Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # Try to import optional TFLite-aware metadata helper.
 # If not available, we degrade gracefully and skip auto-meta.
 try:
-    from tinymldelta_meta_compute import compute_from_tflite  # type: ignore
+    from tinymldelta_meta_compute import compute_from_tflite
 except Exception:
     compute_from_tflite = None  # type: ignore
 
@@ -84,11 +84,14 @@ MAX_CHUNK_LEN = 0xFFFF  # 65535
 
 # Optional LZ4 block encoder (PatchGen side). The device decodes with its tiny
 # LZ4 decoder when TMD_FEAT_LZ4TINY is enabled. Absent -> LZ4 simply unavailable.
+lz4_compress: Optional[Callable[[bytes], bytes]]
 try:
     import lz4.block as _lz4block
 
-    def lz4_compress(data: bytes):
+    def _lz4_block_compress(data: bytes) -> bytes:
         return _lz4block.compress(data, store_size=False)
+
+    lz4_compress = _lz4_block_compress
 except Exception:  # pragma: no cover - optional dependency
     lz4_compress = None
 
@@ -155,7 +158,7 @@ def find_diffs(base: bytes, target: bytes, merge_gap: int = 16):
     Returns:
         List of (offset, bytes) pairs describing the new data to write.
     """
-    diffs = []
+    diffs: List[Tuple[int, bytearray]] = []
     i = 0
     n = min(len(base), len(target))
     while i < n:
@@ -164,13 +167,13 @@ def find_diffs(base: bytes, target: bytes, merge_gap: int = 16):
             i += 1
             while i < n and base[i] != target[i]:
                 i += 1
-            diffs.append([start, bytearray(target[start:i])])
+            diffs.append((start, bytearray(target[start:i])))
         else:
             i += 1
 
     # If target is longer, append the tail as a diff.
     if len(target) > n:
-        diffs.append([n, bytearray(target[n:])])
+        diffs.append((n, bytearray(target[n:])))
 
     if not diffs:
         return []
@@ -185,7 +188,7 @@ def find_diffs(base: bytes, target: bytes, merge_gap: int = 16):
             merged[-1][1].extend(target[prev_end:off])
             merged[-1][1].extend(data)
         else:
-            merged.append([off, data])
+            merged.append((off, data))
     return [(off, bytes(data)) for off, data in merged]
 
 
@@ -196,13 +199,14 @@ def build_copyadd_ops(base: bytes, target: bytes, min_copy: int = 16, k: int = 8
     literal runs. Robust to serialization offset shifts: a shifted-but-identical
     region becomes a single large COPY instead of a ~100% byte diff.
     """
-    index = {}
+    index: Dict[bytes, int] = {}
     for i in range(len(base) - k + 1):       # first position of each k-gram
         kg = base[i:i + k]
         if kg not in index:
             index[kg] = i
 
-    ops = []
+    # ("COPY", src_off, length) or ("ADD", literal_bytes)
+    ops: List[Tuple[Any, ...]] = []
     lit = bytearray()
     i, n = 0, len(target)
     while i < n:
@@ -486,7 +490,7 @@ def main() -> None:
     diffs = find_diffs(base, target, merge_gap=args.merge_gap)
 
     # 3) Coalesce very small diffs into their predecessor if close enough
-    coalesced = []
+    coalesced: List[Tuple[int, bytes]] = []
     for off, data in diffs:
         if (
             coalesced
@@ -571,7 +575,7 @@ def main() -> None:
             rle = rle_encode(seg)
             if len(rle) < len(data):          # candidate: RLE
                 enc, data = ENC_RLE, rle
-            if use_lz4:                        # candidate: LZ4
+            if use_lz4 and lz4_compress is not None:  # candidate: LZ4
                 lz = lz4_compress(seg)
                 if lz is not None and len(lz) < len(data) and len(lz) <= MAX_CHUNK_LEN:
                     enc, data = ENC_LZ4, lz
