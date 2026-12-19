@@ -20,6 +20,8 @@
  *   --old FILE       program FILE into slot B first, as an older model
  *   --lenient        SPI-NOR-like programming: AND bits, re-programming allowed
  *   --fail-op N      make the Nth erase or program call fail
+ *   --no-writes      the apply must not erase or program anything (for
+ *                    rejections that must come before the build starts)
  *
  * Checked on every apply, whatever the status:
  *   - the bytes of the source (active) slot are unchanged;
@@ -97,8 +99,8 @@ std::vector<unsigned char> read_file(const char* path) {
 int usage(const char* prog) {
   fprintf(stderr,
           "usage: %s [--expect STATUS] [--then PATCH | --retry] [--write-block N]\n"
-          "          [--old FILE] [--lenient] [--fail-op N] <base.bin> <patch.tmd> "
-          "<out.bin> <slot_size>\n",
+          "          [--old FILE] [--lenient] [--fail-op N] [--no-writes] <base.bin> "
+          "<patch.tmd> <out.bin> <slot_size>\n",
           prog);
   return 2;
 }
@@ -107,6 +109,10 @@ int usage(const char* prog) {
  * Apply one patch and check the slot invariants. Returns the core's status, or
  * -1 if an invariant broke (the reason is printed).
  */
+#ifdef TMD_TEST_PORT_NOR
+bool g_no_writes = false;
+#endif
+
 int apply_checked(const std::vector<unsigned char>& patch, size_t slot) {
   uint8_t src = active_slot();
   std::vector<uint8_t> src_before(slot_bytes(src), slot_bytes(src) + slot);
@@ -145,6 +151,11 @@ int apply_checked(const std::vector<unsigned char>& patch, size_t slot) {
               erased);
       ok = false;
     }
+    if (g_no_writes && (erased != 0 || programmed != 0)) {
+      fprintf(stderr, "check failed: sector %zu erased %u, programmed %u times\n", s,
+              erased, programmed);
+      ok = false;
+    }
   }
 #endif
   return ok ? st : -1;
@@ -169,9 +180,10 @@ int main(int argc, char** argv) {
       retry = true;
       continue;
     }
-    if (opt == "--lenient") {
+    if (opt == "--lenient" || opt == "--no-writes") {
 #ifdef TMD_TEST_PORT_NOR
-      cfg.lenient = true;
+      if (opt == "--lenient") cfg.lenient = true;
+      if (opt == "--no-writes") g_no_writes = true;
       continue;
 #else
       return usage(argv[0]);

@@ -10,7 +10,8 @@ This tool computes a compact binary patch between a "base" and "target"
 TFLite model (or any pair of binary blobs) and emits a TinyMLDelta patch
 file with the following on-the-wire format:
 
-  [header] [TLVs...] [chunk headers + data...]
+  [header] [TLVs...] [chunk headers + data...]     (positional, the default)
+  [header] [TLVs...] [COPY/ADD ops...]              (--copy-add)
 
 Where:
 
@@ -25,6 +26,10 @@ Where:
 
   - Each chunk describes a byte run to overwrite at a given offset, with
     optional RLE compression and per-chunk CRC32.
+
+  - A COPY/ADD patch instead rebuilds the target in order: COPY takes a run
+    of the base, ADD supplies new bytes (RAW, with a CRC32). It needs a
+    device built with TMD_FEAT_COPYADD and is the one that works on NOR flash.
 
 Usage (basic):
     python3 tinymldelta_patchgen.py base.tflite target.tflite patch.tmd
@@ -236,11 +241,26 @@ def build_copyadd_ops(base: bytes, target: bytes, min_copy: int = 16, k: int = 8
     return ops
 
 
-def write_copyadd_patch(out_path: str, base: bytes, target: bytes, algo: str, min_copy: int = 16):
-    """Write a COPY/ADD opcode-stream patch atomically. Returns the op list."""
+def write_copyadd_patch(
+    out_path: str,
+    base: bytes,
+    target: bytes,
+    algo: str,
+    min_copy: int = 16,
+    meta: bytes = b"",
+):
+    """Write a COPY/ADD opcode-stream patch atomically. Returns the op list.
+
+    `meta` is the TLV metadata block; it goes between the header and the op
+    stream, as in positional patches, so the device checks its guardrails
+    before building anything. The file is re-parsed before it replaces
+    `out_path`.
+    """
     ops = build_copyadd_ops(base, target, min_copy=min_copy)
     if len(ops) > 0xFFFF:
         raise ValueError(f"too many ops ({len(ops)}); chunks_n is u16")
+    if len(meta) > 0xFFFF:
+        raise ValueError(f"metadata too large ({len(meta)} bytes); meta_len is u16")
 
     if algo == "crc32":
         algo_v, has_crc = ALGO_CRC32, 1
@@ -263,10 +283,11 @@ def write_copyadd_patch(out_path: str, base: bytes, target: bytes, algo: str, mi
                     len(target),
                     base_chk,
                     tgt_chk,
-                    0,
+                    len(meta),
                     FLAG_COPYADD,
                 )
             )
+            f.write(meta)
             for op in ops:
                 if op[0] == "COPY":
                     _, src, length = op
@@ -280,6 +301,7 @@ def write_copyadd_patch(out_path: str, base: bytes, target: bytes, algo: str, mi
                     if has_crc:
                         f.write(struct.pack("<I", zlib.crc32(raw) & 0xFFFFFFFF))
                     f.write(raw)
+        validate_copyadd_file(tmp, expected_ops=len(ops))
         os.replace(tmp, out_path)
     except BaseException:
         if os.path.exists(tmp):
@@ -348,6 +370,43 @@ def validate_patch_file(path: str, expected_chunks: int) -> None:
         raise ValueError(f"trailing bytes after chunks ({len(buf) - pos})")
 
 
+def validate_copyadd_file(path: str, expected_ops: int) -> None:
+    """Re-parse a written COPY/ADD patch and confirm it is internally consistent.
+
+    Checks the COPY/ADD flag, that the header's op count matches what is
+    present, that every op is complete, and that the file is consumed exactly.
+    Raises ValueError on any inconsistency.
+    """
+    with open(path, "rb") as f:
+        buf = f.read()
+    hs = struct.calcsize(HDR_FMT)
+    if len(buf) < hs:
+        raise ValueError("patch shorter than header")
+    (_v, algo, ops_n, _bl, _tl, _bc, _tc, meta_len, flags) = struct.unpack(HDR_FMT, buf[:hs])
+    if not flags & FLAG_COPYADD:
+        raise ValueError("COPY/ADD flag not set")
+    if ops_n != expected_ops:
+        raise ValueError(f"header ops={ops_n} != written {expected_ops}")
+    has_crc = algo == ALGO_CRC32
+    pos = hs + meta_len
+    for i in range(ops_n):
+        if pos >= len(buf):
+            raise ValueError(f"truncated op at idx {i}")
+        if buf[pos] == OP_COPY:
+            pos += 9  # op, src u32, len u32
+        elif buf[pos] == OP_ADD:
+            if pos + 6 > len(buf):
+                raise ValueError(f"truncated ADD header at idx {i}")
+            (ln,) = struct.unpack("<I", buf[pos + 2 : pos + 6])
+            pos += 6 + (4 if has_crc else 0) + ln
+        else:
+            raise ValueError(f"unknown op {buf[pos]} at idx {i}")
+        if pos > len(buf):
+            raise ValueError(f"truncated op at idx {i}")
+    if pos != len(buf):
+        raise ValueError(f"trailing bytes after ops ({len(buf) - pos})")
+
+
 def debug_print_patch_header(path: str) -> None:
     """Read and pretty-print the TinyMLDelta patch header.
 
@@ -397,10 +456,11 @@ def main() -> None:
 
     It:
       1) Reads the base and target model bytes.
-      2) Computes byte-level diffs (and merges nearby runs).
-      3) Optionally derives TFLite metadata (arena, ABI, opset, I/O hash).
-      4) Applies manual metadata overrides, if provided.
-      5) Encodes everything into the TinyMLDelta patch wire format.
+      2) Optionally derives TFLite metadata (arena, ABI, opset, I/O hash) and
+         applies manual metadata overrides.
+      3) With --copy-add, writes a COPY/ADD opcode stream; otherwise computes
+         byte-level diffs (merging nearby runs) for a positional patch.
+      4) Encodes everything into the TinyMLDelta patch wire format.
     """
     ap = argparse.ArgumentParser(description="TinyMLDelta patch generator (TFLite-first).")
     ap.add_argument("base", help="base .tflite path (or any binary)")
@@ -482,6 +542,11 @@ def main() -> None:
     )
 
     args = ap.parse_args()
+    if args.copy_add and args.lz4:
+        ap.error(
+            "--lz4 encodes positional chunks; COPY/ADD patches carry RAW ADD "
+            "payloads, so it cannot be combined with --copy-add"
+        )
 
     # 1) Load models
     with open(args.base, "rb") as f:
@@ -489,47 +554,7 @@ def main() -> None:
     with open(args.target, "rb") as f:
         target = f.read()
 
-    # 1b) COPY/ADD opcode-stream mode (structure-aware) is a separate write path.
-    if args.copy_add:
-        ops = write_copyadd_patch(args.out, base, target, args.algo)
-        n_copy = sum(1 for o in ops if o[0] == "COPY")
-        n_add = len(ops) - n_copy
-        print(f"TinyMLDelta COPY/ADD patch written: {args.out}")
-        print(f"Ops: {len(ops)}  (COPY={n_copy}, ADD={n_add})")
-        debug_print_patch_header(args.out)
-        return
-
-    # 2) Compute raw diffs
-    diffs = find_diffs(base, target, merge_gap=args.merge_gap)
-
-    # 3) Coalesce very small diffs into their predecessor if close enough
-    coalesced: List[Tuple[int, bytes]] = []
-    for off, data in diffs:
-        if (
-            coalesced
-            and (len(data) < args.min_chunk)
-            and (off <= coalesced[-1][0] + len(coalesced[-1][1]) + args.merge_gap)
-        ):
-            prev_off, prev_data = coalesced[-1]
-            gap = target[prev_off + len(prev_data) : off]
-            coalesced[-1] = (prev_off, prev_data + gap + data)
-        else:
-            coalesced.append((off, data))
-    diffs = coalesced
-
-    # 4) Header digests
-    if args.algo == "crc32":
-        base_chk = struct.pack("<I", zlib.crc32(base) & 0xFFFFFFFF) + b"\x00" * 28
-        tgt_chk = struct.pack("<I", zlib.crc32(target) & 0xFFFFFFFF) + b"\x00" * 28
-        algo = ALGO_CRC32
-        chunk_has_crc = 1
-    else:
-        base_chk = b"\x00" * 32
-        tgt_chk = b"\x00" * 32
-        algo = ALGO_NONE
-        chunk_has_crc = 0
-
-    # 5) Auto metadata (TFLite-aware), if requested
+    # 2) Metadata. Auto metadata (TFLite-aware), if requested
     auto_req_arena = auto_abi = auto_opset = auto_io = None
     if args.auto_meta:
         if compute_from_tflite is None:
@@ -549,13 +574,13 @@ def main() -> None:
                 print(f"[TinyMLDelta] Auto-metadata unavailable: {e}")
                 auto_req_arena = auto_abi = auto_opset = auto_io = None
 
-    # 6) Manual overrides take precedence over auto-meta
+    #    Manual overrides take precedence over auto-meta
     req_arena = args.req_arena if args.req_arena is not None else (auto_req_arena or 0)
     tflm_abi = args.tflm_abi if args.tflm_abi is not None else (auto_abi or 0)
     opset = args.opset_hash if args.opset_hash is not None else (auto_opset or 0)
     io_hash = args.io_hash if args.io_hash is not None else (auto_io or 0)
 
-    # 7) Build metadata TLVs
+    #    Build the TLVs. Both patch formats carry them.
     meta = bytearray()
     if req_arena and req_arena > 0:
         meta += tlv(TMD_META_REQ_ARENA_BYTES, struct.pack("<I", int(req_arena)))
@@ -566,11 +591,52 @@ def main() -> None:
     if io_hash and io_hash > 0:
         meta += tlv(TMD_META_IO_HASH, struct.pack("<I", int(io_hash & 0xFFFFFFFF)))
 
+    # 3) COPY/ADD opcode-stream mode (structure-aware) is a separate write path.
+    if args.copy_add:
+        ops = write_copyadd_patch(args.out, base, target, args.algo, meta=bytes(meta))
+        n_copy = sum(1 for o in ops if o[0] == "COPY")
+        n_add = len(ops) - n_copy
+        print(f"TinyMLDelta COPY/ADD patch written: {args.out}")
+        print(f"Ops: {len(ops)}  (COPY={n_copy}, ADD={n_add})  Meta: {len(meta)} bytes")
+        debug_print_patch_header(args.out)
+        _print_auto_meta(args, req_arena, tflm_abi, opset, io_hash)
+        return
+
+    # 4) Positional patch: compute raw diffs
+    diffs = find_diffs(base, target, merge_gap=args.merge_gap)
+
+    # 5) Coalesce very small diffs into their predecessor if close enough
+    coalesced: List[Tuple[int, bytes]] = []
+    for off, data in diffs:
+        if (
+            coalesced
+            and (len(data) < args.min_chunk)
+            and (off <= coalesced[-1][0] + len(coalesced[-1][1]) + args.merge_gap)
+        ):
+            prev_off, prev_data = coalesced[-1]
+            gap = target[prev_off + len(prev_data) : off]
+            coalesced[-1] = (prev_off, prev_data + gap + data)
+        else:
+            coalesced.append((off, data))
+    diffs = coalesced
+
+    # 6) Header digests
+    if args.algo == "crc32":
+        base_chk = struct.pack("<I", zlib.crc32(base) & 0xFFFFFFFF) + b"\x00" * 28
+        tgt_chk = struct.pack("<I", zlib.crc32(target) & 0xFFFFFFFF) + b"\x00" * 28
+        algo = ALGO_CRC32
+        chunk_has_crc = 1
+    else:
+        base_chk = b"\x00" * 32
+        tgt_chk = b"\x00" * 32
+        algo = ALGO_NONE
+        chunk_has_crc = 0
+
     v = 1
     meta_len = len(meta)
     flags = 0
 
-    # 8) Encode chunks with optional RLE.
+    # 7) Encode chunks with optional RLE.
     #    The chunk `len` field is uint16, so a single encoded payload may not
     #    exceed 65535 bytes. Split large diff regions into <=64 KB sub-chunks
     #    (each written contiguously at off + sub-offset) before encoding.
@@ -598,7 +664,7 @@ def main() -> None:
                     enc, data = ENC_LZ4, lz
             chunks.append((off + s, enc, data))
 
-    # 9) Write final patch atomically: build into a temp file, validate it
+    # 8) Write final patch atomically: build into a temp file, validate it
     #    re-parses cleanly, then os.replace() onto the destination. A crash or
     #    encoding error never leaves a truncated/corrupt patch at args.out.
     tmp_out = args.out + ".tmp"
@@ -641,9 +707,14 @@ def main() -> None:
         f"Meta: {meta_len} bytes"
     )
 
-    # 10) Debug header dump (so you can see what runtime will parse)
+    # 9) Debug header dump (so you can see what runtime will parse)
     debug_print_patch_header(args.out)
 
+    _print_auto_meta(args, req_arena, tflm_abi, opset, io_hash)
+
+
+def _print_auto_meta(args: Any, req_arena: int, tflm_abi: int, opset: int, io_hash: int) -> None:
+    """Report the metadata values --auto-meta resolved to."""
     if args.auto_meta:
         print(
             f"Auto-meta (resolved): req_arena={req_arena} bytes, "

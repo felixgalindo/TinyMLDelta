@@ -178,8 +178,17 @@ done
 echo "[negative] rejected, active slot unchanged"
 # A patch built for baseA must be rejected on a different baseB (base digest).
 check "wrong base (ram)" ram "" --expect INTEGRITY "$WORK/baseB.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
-check "wrong base, copy/add (nor)" nor "" --expect INTEGRITY \
+check "wrong base, copy/add (nor)" nor "" --expect INTEGRITY --no-writes \
   "$WORK/baseB.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+
+# Metadata TLVs reach COPY/ADD patches: within the firmware's limits the patch
+# applies; over them the guardrail rejects it before anything is written.
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/meta_ok.tmd" --copy-add --req-arena 4096
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/meta_big.tmd" --copy-add --req-arena 1000000
+check "copy/add with metadata within limits (nor, write block 8)" nor "$WORK/targetA.bin" \
+  --write-block 8 "$WORK/baseA.bin" "$WORK/meta_ok.tmd" "$O" "$SLOT"
+check "guardrail, copy/add (nor)" nor "" --expect GUARDRAIL --no-writes \
+  "$WORK/baseA.bin" "$WORK/meta_big.tmd" "$O" "$SLOT"
 
 # Records whose offset + length wraps past 2^32 (craft_patch.py). Without
 # overflow-safe checks the RAW, RLE and LZ4 chunks land in the active slot.

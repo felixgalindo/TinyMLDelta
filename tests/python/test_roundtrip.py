@@ -99,6 +99,16 @@ def test_roundtrip_copyadd_basic(make_patch):
     assert apply_patch(base, patch) == target
 
 
+def test_roundtrip_copyadd_with_metadata(make_patch):
+    """The op stream starts after the TLVs, so a COPY/ADD patch with metadata applies."""
+    base = _rand(5000, 21)
+    target = bytearray(base)
+    target[2000:2100] = _rand(100, 22)
+    target = bytes(target)
+    patch = make_patch(base, target, extra=["--copy-add", "--req-arena", "4096", "--tflm-abi", "1"])
+    assert apply_patch(base, patch) == target
+
+
 def test_roundtrip_copyadd_offset_shift(make_patch):
     """A mid-stream INSERT cascades offsets: positional byte-diff explodes, but
     COPY/ADD stays tiny (and still reconstructs byte-exact)."""
