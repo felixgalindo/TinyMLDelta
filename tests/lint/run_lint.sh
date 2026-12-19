@@ -26,11 +26,13 @@ CPPCHECK="${CPPCHECK:-cppcheck}"
 TIDY_EXTRA_ARGS="${TIDY_EXTRA_ARGS:-}"
 
 # Feature configurations clang-tidy analyses, each with the strict warning set
-# from tests/c/common.sh: the defaults, everything on, and everything off.
+# from tests/c/common.sh: the defaults, everything on, everything off, and the
+# NOR-flash configuration (COPY/ADD only, positional chunks compiled out).
 # Together they reach both sides of every #if in runtime/src.
 CONFIGS="
 -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1 -DTMD_FEAT_VERIFY_SIG=1 -DTMD_ENFORCE_IO_HASH=1 -DTMD_FEAT_LOG=1 -DTMD_FEAT_JOURNAL=1
--DTMD_FEAT_LOG=0 -DTMD_FEAT_RLE=0 -DTMD_FEAT_VERIFY_BASE=0 -DTMD_FEAT_JOURNAL=0 -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1"
+-DTMD_FEAT_LOG=0 -DTMD_FEAT_RLE=0 -DTMD_FEAT_VERIFY_BASE=0 -DTMD_FEAT_JOURNAL=0 -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1
+-DTMD_FEAT_COPYADD=1 -DTMD_FEAT_LEGACY_CHUNKS=0"
 
 have() { command -v "$1" >/dev/null 2>&1; }
 missing() {

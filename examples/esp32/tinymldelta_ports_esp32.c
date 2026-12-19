@@ -16,7 +16,10 @@
  *   1. Add a custom data partition named "tmd_models" sized >= 2*SLOT
  *      (see partitions.csv).
  *   2. Slots must be 4 KiB-sector aligned (they are with the defaults below).
- *   3. Call tmd_esp32_init() once at startup, then tmd_apply_patch_from_memory().
+ *   3. Build the core with TMD_FEAT_COPYADD=1 and TMD_FEAT_LEGACY_CHUNKS=0, and
+ *      make patches with `tinymldelta_patchgen.py --copy-add`. SPI flash can't
+ *      rewrite bytes in place, which positional patches need.
+ *   4. Call tmd_esp32_init() once at startup, then tmd_apply_patch_from_memory().
  *
  * License: Apache-2.0
  */

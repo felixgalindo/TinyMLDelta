@@ -29,6 +29,10 @@
  * Written so that nothing can wrap: a record with @p off near UINT32_MAX must
  * fail here, not pass because off + len overflowed to a small number.
  */
+/* RLE and LZ4 decode positional chunks only; COPY/ADD ADD payloads are RAW. */
+#define TMD_USE_RLE (TMD_FEAT_LEGACY_CHUNKS && TMD_FEAT_RLE)
+#define TMD_USE_LZ4 (TMD_FEAT_LEGACY_CHUNKS && TMD_FEAT_LZ4TINY)
+
 static bool tmd_range_ok(uint32_t off, uint32_t len, uint32_t size) {
   return off <= size && len <= size - off;
 }
@@ -61,7 +65,7 @@ typedef struct {
  *
  * @return 0 on success, -1 on error (e.g., overflow).
  */
-#if TMD_FEAT_RLE
+#if TMD_USE_RLE
 /** @brief Decoded length of an RLE payload (scan only, no output buffer). */
 static uint32_t tmd_rle_decoded_len(const uint8_t* in, uint16_t in_len) {
   uint32_t o = 0;
@@ -115,9 +119,9 @@ static tmd_status_t tmd_rle_decode_write(const tmd_ports_t* P, const uint8_t* in
   }
   return TMD_STATUS_OK;
 }
-#endif /* TMD_FEAT_RLE */
+#endif /* TMD_USE_RLE */
 
-#if TMD_FEAT_LZ4TINY
+#if TMD_USE_LZ4
 /**
  * @brief Decode one LZ4 block (raw, no frame) into @p dst.
  *
@@ -165,7 +169,7 @@ static int tmd_lz4_block_decode(const uint8_t* src, uint32_t srclen, uint8_t* ds
   }
   return (int)dp;
 }
-#endif /* TMD_FEAT_LZ4TINY */
+#endif /* TMD_USE_LZ4 */
 
 #if TMD_FEAT_COPYADD || TMD_FEAT_CRC32
 /** @brief Little-endian uint32 at @p p (any alignment). */
@@ -544,6 +548,7 @@ static tmd_status_t tmd_verify_target(const tmd_ports_t* P, const tmd_hdr_t* hdr
   return TMD_STATUS_OK;
 }
 
+#if TMD_FEAT_LEGACY_CHUNKS
 /**
  * @brief Copy an entire slot from src to dst using the ports interface.
  *
@@ -619,7 +624,7 @@ static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
     return st;
   }
 
-#if TMD_FEAT_RLE
+#if TMD_USE_RLE
   uint8_t scratch[TMD_SCRATCH_SZ];
 #endif
 
@@ -691,7 +696,7 @@ static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
        * "return TMD_STATUS_ERR_UNSUPPORTED", which is intended. */
       /* NOLINTNEXTLINE(bugprone-branch-clone) */
     } else if (ch->enc == 1) { /* RLE: range-check, then stream decode -> flash */
-#if TMD_FEAT_RLE
+#if TMD_USE_RLE
       uint32_t dec_len = tmd_rle_decoded_len(enc_data, ch->len);
       if (!tmd_range_ok(ch->off, dec_len, slot_dst->size)) {
         TMD_LOG("TinyMLDelta: chunk out of range (off=%lu,len=%lu,size=%lu)\n",
@@ -712,7 +717,7 @@ static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
       return TMD_STATUS_ERR_UNSUPPORTED;
 #endif
     } else if (ch->enc == 2) { /* LZ4 block: decode into window, then flash */
-#if TMD_FEAT_LZ4TINY
+#if TMD_USE_LZ4
       static uint8_t lz4buf[TMD_LZ4_WINDOW];
       int dec = tmd_lz4_block_decode(enc_data, ch->len, lz4buf, sizeof(lz4buf));
       if (dec < 0) {
@@ -743,6 +748,7 @@ static tmd_status_t tmd_apply_chunks(const tmd_ports_t* P, const uint8_t* patch,
 
   return TMD_STATUS_OK;
 }
+#endif /* TMD_FEAT_LEGACY_CHUNKS */
 
 /**
  * @brief Apply a TinyMLDelta patch already resident in memory.
@@ -879,7 +885,12 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
     return TMD_STATUS_ERR_UNSUPPORTED;
 #endif
   } else {
+#if TMD_FEAT_LEGACY_CHUNKS
     st = tmd_apply_chunks(P, patch, patch_len, hdr, off, slot_src, slot_dst);
+#else
+    TMD_LOG("TinyMLDelta: positional chunk patch but TMD_FEAT_LEGACY_CHUNKS disabled\n");
+    return TMD_STATUS_ERR_UNSUPPORTED;
+#endif
   }
   if (st != TMD_STATUS_OK) {
     TMD_LOG("TinyMLDelta: building slot %u failed (%d)\n", (unsigned)inactive, (int)st);

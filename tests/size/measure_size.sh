@@ -34,6 +34,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 # name|defines
 CONFIGS="defaults (logging off)|
+COPY/ADD only, for NOR flash|-DTMD_FEAT_COPYADD=1 -DTMD_FEAT_LEGACY_CHUNKS=0
 LZ4 + COPY/ADD|-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1
 logging on|-DTMD_FEAT_LOG=1"
 

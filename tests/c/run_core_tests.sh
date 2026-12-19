@@ -29,8 +29,9 @@ fi
 
 INC="-I$ROOT/runtime/include -I$HERE/ports"
 
-# Every binary links the core with the same features; they differ in the port
-# and, for nocheck, in having CRC32 compiled out.
+# Every binary links the core with the same features; they differ in the port,
+# in whether positional (legacy) chunks are compiled in, and, for nocheck, in
+# having CRC32 compiled out.
 FEATS="-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1"
 build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/core_apply
   local name=$1
@@ -45,9 +46,12 @@ build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/co
   # shellcheck disable=SC2086
   $CXX $CXXFLAGS "$WORK/$name/core.o" "$WORK/$name/harness.o" -o "$WORK/$name/core_apply"
 }
-echo "[build] core + harness: RAM port (logging on), NOR-flash port, RAM port with CRC32 compiled out"
+echo "[build] core + harness: RAM port (logging on), NOR-flash port as a NOR port builds it"
+echo "        (positional chunks compiled out), NOR-flash port with positional chunks, RAM port"
+echo "        with CRC32 compiled out"
 build ram -DTMD_FEAT_LOG=1
-build nor -DTMD_TEST_PORT_NOR
+build nor -DTMD_TEST_PORT_NOR -DTMD_FEAT_LEGACY_CHUNKS=0
+build norlegacy -DTMD_TEST_PORT_NOR -DTMD_FEAT_LEGACY_CHUNKS=1
 build nocheck -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1
 
 pass=0
@@ -225,12 +229,16 @@ done
 check "target-digest, copy/add (nor)" nor "" --expect INTEGRITY \
   "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
 
-# Positional patches overwrite bytes in place, which NOR flash cannot do: the
-# write fails, or on lenient (SPI-NOR-like) flash it silently corrupts the slot
-# and the target digest check must catch it.
-check "positional patch (nor)" nor "" --expect FLASH "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
-check "positional patch, lenient (nor)" nor "" --expect INTEGRITY --lenient \
+# Positional patches overwrite bytes in place, which NOR flash cannot do. A NOR
+# port builds without them, and the core refuses one before writing anything.
+check "positional patch, legacy chunks compiled out (nor)" nor "" --expect UNSUPPORTED \
+  --no-writes "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+# Compiled in, the write fails, or on lenient (SPI-NOR-like) flash it silently
+# corrupts the slot and the target digest check must catch it.
+check "positional patch, legacy chunks compiled in (nor)" norlegacy "" --expect FLASH \
   "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+check "positional patch, legacy chunks compiled in, lenient (nor)" norlegacy "" \
+  --expect INTEGRITY --lenient "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 
 # A flash operation that fails part-way through the build.
 for op in 1 3; do

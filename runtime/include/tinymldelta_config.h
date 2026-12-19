@@ -65,7 +65,9 @@
  * --------------------------------------------------------------------------
  *
  * RLE: Simple run-length encoding for repetitive deltas.
- * LZ4Tiny: Placeholder for future compressed chunk formats.
+ * LZ4Tiny: LZ4 block decoding (PatchGen --lz4).
+ * Both decode positional chunks only, so they need TMD_FEAT_LEGACY_CHUNKS;
+ * COPY/ADD ADD payloads are RAW.
  */
 #ifndef TMD_FEAT_RLE
 #define TMD_FEAT_RLE 1
@@ -74,10 +76,29 @@
 #define TMD_FEAT_LZ4TINY 0
 #endif
 
-/* COPY/ADD opcode-stream apply (structure-aware; handles serialization offset
- * shifts and model growth). Opt-in; the positional chunk path is unaffected. */
+/* COPY/ADD opcode-stream apply (PatchGen --copy-add; structure-aware, handles
+ * serialization offset shifts and model growth). The core erases the inactive
+ * slot and writes it once, in whole blocks, in order, so it works on NOR
+ * flash. */
 #ifndef TMD_FEAT_COPYADD
 #define TMD_FEAT_COPYADD 0
+#endif
+
+/* Positional chunk patches, PatchGen's default format today. The core copies
+ * the active slot and writes the chunks over the copy, so they need storage
+ * that rewrites bytes in place: RAM, a file, or a port that keeps a flash page
+ * in RAM. On NOR flash, build with TMD_FEAT_LEGACY_CHUNKS=0 and
+ * TMD_FEAT_COPYADD=1 and send COPY/ADD patches; the core then rejects a
+ * positional patch with TMD_STATUS_ERR_UNSUPPORTED before writing anything,
+ * and the positional path, RLE and LZ4 are not compiled in.
+ * Default 1 until PatchGen emits COPY/ADD patches by default, which waits for
+ * compressed ADD payloads (roadmap 1.3 and 1.4). */
+#ifndef TMD_FEAT_LEGACY_CHUNKS
+#define TMD_FEAT_LEGACY_CHUNKS 1
+#endif
+
+#if !TMD_FEAT_COPYADD && !TMD_FEAT_LEGACY_CHUNKS
+#error "No apply path: set TMD_FEAT_COPYADD or TMD_FEAT_LEGACY_CHUNKS to 1"
 #endif
 
 /* Verify the active slot matches the patch's base digest before applying, so a
