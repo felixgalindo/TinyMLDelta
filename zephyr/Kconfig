@@ -1,0 +1,122 @@
+# TinyMLDelta Zephyr module. Each option sets one macro of
+# runtime/include/tinymldelta_config.h, which documents it; zephyr/CMakeLists.txt
+# does the mapping, for the whole build, so the application and the core
+# agree on tmd_ports_t.
+#
+# License: Apache-2.0
+
+menuconfig TINYMLDELTA
+	bool "TinyMLDelta model patching"
+	depends on FLASH_MAP
+	select CRC
+	help
+	  Apply TinyMLDelta patches to a model kept in two flash slots, with
+	  tmd_apply() (patch read through a callback, for example from a
+	  staging partition) or tmd_apply_patch_from_memory().
+
+if TINYMLDELTA
+
+config TINYMLDELTA_PORT
+	bool "Zephyr port"
+	default y
+	depends on SETTINGS
+	help
+	  tmd_ports() and tmd_layout() for Zephyr: the slots are the
+	  devicetree fixed partitions labelled tmd_slot_a and tmd_slot_b,
+	  on one flash device; the active slot is stored with the settings
+	  subsystem under "tmd/slot". Also provides tmd_zephyr_apply_staged()
+	  for a patch in the tmd_staging partition. Turn it off to supply
+	  your own port.
+
+config TINYMLDELTA_COPYADD
+	bool "COPY/ADD format (TMD_FEAT_COPYADD)"
+	default y
+	help
+	  Apply COPY/ADD patches, PatchGen's default. They write the inactive slot
+	  once, in order, so they suit NOR flash.
+
+config TINYMLDELTA_RLE
+	bool "RLE-encoded payloads (TMD_FEAT_RLE)"
+	default y
+
+config TINYMLDELTA_LZ4
+	bool "LZ4-encoded payloads (TMD_FEAT_LZ4TINY)"
+	help
+	  Adds an LZ4 block decoder and a static decode window of
+	  TINYMLDELTA_LZ4_WINDOW bytes.
+
+config TINYMLDELTA_LEGACY_CHUNKS
+	bool "Positional chunks (TMD_FEAT_LEGACY_CHUNKS)"
+	help
+	  Positional chunks rewrite bytes in the inactive slot, which NOR
+	  flash cannot do: enable only on storage that can rewrite bytes in
+	  place. tmd_apply() refuses them; they apply from memory only.
+
+config TINYMLDELTA_VERIFY_BASE
+	bool "Check the active slot against the patch's base digest (TMD_FEAT_VERIFY_BASE)"
+	default y
+
+config TINYMLDELTA_VERIFY_SIG
+	bool "Require a patch signature check (TMD_FEAT_VERIFY_SIG)"
+	help
+	  The port calls tmd_zephyr_verify_patch(), which the application
+	  defines, before trusting a patch. Signed patches apply from memory
+	  only (tmd_apply_patch_from_memory()); tmd_apply() refuses them.
+
+config TINYMLDELTA_LOG
+	bool "Core log messages (TMD_FEAT_LOG)"
+	depends on PRINTK
+	help
+	  The core's messages go to printk, so through the logging subsystem
+	  when LOG_PRINTK is set. The strings add read-only data: see the
+	  README's footprint table, "logging on".
+
+config TINYMLDELTA_SCRATCH_SIZE
+	int "Work buffer size, on the stack (TMD_SCRATCH_SZ)"
+	default 1024
+	help
+	  Most of an apply's peak stack. The flash's write-block size must
+	  divide it.
+
+config TINYMLDELTA_READ_SIZE
+	int "Patch read buffer size, on the stack (TMD_READ_SZ)"
+	default 64
+	range 1 65536
+
+config TINYMLDELTA_LZ4_WINDOW
+	int "LZ4 decode window, static (TMD_LZ4_WINDOW)"
+	default 4096
+	depends on TINYMLDELTA_LZ4
+	help
+	  The largest decoded LZ4 block; PatchGen's --lz4-window must not
+	  exceed it.
+
+config TINYMLDELTA_REQUIRE_META
+	hex "Metadata tags a patch must carry (TMD_REQUIRE_META)"
+	default 0x0
+	help
+	  Bit N stands for tag N: 0x02 REQ_ARENA_BYTES, 0x04 TFLM_ABI, 0x08
+	  OPSET_HASH, 0x10 IO_HASH. Production firmware should require the
+	  tags it checks.
+
+config TINYMLDELTA_FIRMWARE_ARENA_BYTES
+	int "Tensor arena the firmware has, in bytes (TMD_FIRMWARE_ARENA_BYTES)"
+	default 65536
+
+config TINYMLDELTA_FIRMWARE_TFLM_ABI
+	int "Newest TFLite schema version the firmware loads (TMD_FIRMWARE_TFLM_ABI)"
+	default 3
+
+config TINYMLDELTA_FIRMWARE_OPSET_HASH
+	hex "Operator-set hash the firmware supports, 0 for no check (TMD_FIRMWARE_OPSET_HASH)"
+	default 0x0
+
+config TINYMLDELTA_ENFORCE_IO_HASH
+	bool "Check the model's input/output hash (TMD_ENFORCE_IO_HASH)"
+
+config TINYMLDELTA_FIRMWARE_IO_HASH
+	hex "Input/output hash the firmware expects, 0 for no check (TMD_FIRMWARE_IO_HASH)"
+	default 0x0
+	depends on TINYMLDELTA_ENFORCE_IO_HASH
+
+endif # TINYMLDELTA

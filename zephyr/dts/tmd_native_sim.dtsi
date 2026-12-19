@@ -1,0 +1,26 @@
+/*
+ * TinyMLDelta partitions on native_sim's simulated flash (4 KiB erase pages):
+ * two 64 KiB model slots and a 32 KiB staging partition, in place of
+ * slot1_partition. storage_partition keeps the settings, which hold the
+ * active slot.
+ *
+ * License: Apache-2.0
+ */
+/delete-node/ &slot1_partition;
+
+&flash0 {
+	partitions {
+		tmd_slot_a: partition@75000 {
+			label = "tmd-slot-a";
+			reg = <0x00075000 0x00010000>;
+		};
+		tmd_slot_b: partition@85000 {
+			label = "tmd-slot-b";
+			reg = <0x00085000 0x00010000>;
+		};
+		tmd_staging: partition@95000 {
+			label = "tmd-staging";
+			reg = <0x00095000 0x00008000>;
+		};
+	};
+};

@@ -1,0 +1,177 @@
+/*
+ * The TinyMLDelta Zephyr port: patches applied from the tmd_staging partition
+ * and from memory, on flash with NOR semantics (native_sim's flash simulator
+ * with explicit erase and no double writes).
+ *
+ * Each test starts from the same device: the fixture's base model in
+ * tmd_slot_a, tmd_slot_b and tmd_staging erased, slot 0 active.
+ *
+ * License: Apache-2.0
+ */
+
+#include <string.h>
+#include <zephyr/settings/settings.h>
+#include <zephyr/storage/flash_map.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
+#include <zephyr/ztest.h>
+
+#include "tinymldelta.h"
+#include "tinymldelta_ports.h"
+#include "tinymldelta_zephyr.h"
+#include "tmd_fixture.h"
+
+#define PATCH_MAX      1024
+#define MODEL_LEN      sizeof(tmd_fixture_base)
+#define TARGET_CHK_OFF 44 /* v, algo, chunks_n, base_len, target_len, base_chk */
+
+static uint8_t g_buf[MODEL_LEN];   /* reads back an area */
+static uint8_t g_model[MODEL_LEN]; /* a model built by a test */
+
+static const struct flash_area* open_area(uint8_t id) {
+  const struct flash_area* fa = NULL;
+  zassert_ok(flash_area_open(id, &fa));
+  return fa;
+}
+
+static void erase_area(uint8_t id) {
+  const struct flash_area* fa = open_area(id);
+  zassert_ok(flash_area_flatten(fa, 0, fa->fa_size));
+  flash_area_close(fa);
+}
+
+/* Erase the area, then write data padded with the erase value to a whole
+ * number of write blocks. */
+static void flash_area_put(uint8_t id, const uint8_t* data, size_t len) {
+  static uint8_t padded[PATCH_MAX > MODEL_LEN ? PATCH_MAX : MODEL_LEN];
+  erase_area(id);
+  const struct flash_area* fa = open_area(id);
+  const size_t block = flash_area_align(fa);
+  const size_t whole = (len + block - 1) / block * block;
+  zassert_true(whole <= sizeof(padded));
+  memset(padded, 0xFF, whole);
+  memcpy(padded, data, len);
+  zassert_ok(flash_area_write(fa, 0, padded, whole));
+  flash_area_close(fa);
+}
+
+static bool area_holds(uint8_t id, const uint8_t* data, size_t len) {
+  const struct flash_area* fa = open_area(id);
+  zassert_ok(flash_area_read(fa, 0, g_buf, len));
+  flash_area_close(fa);
+  return memcmp(g_buf, data, len) == 0;
+}
+
+static bool area_erased(uint8_t id) {
+  const struct flash_area* fa = open_area(id);
+  zassert_ok(flash_area_read(fa, 0, g_buf, sizeof(g_buf)));
+  flash_area_close(fa);
+  for (size_t i = 0; i < sizeof(g_buf); ++i) {
+    if (g_buf[i] != 0xFF) return false;
+  }
+  return true;
+}
+
+static uint8_t active_slot(void) {
+  /* Read back through a fresh init, as the next boot would. */
+  zassert_ok(tmd_zephyr_init());
+  return tmd_ports()->get_active_slot();
+}
+
+static void reset_device(void* fixture) {
+  ARG_UNUSED(fixture);
+  uint8_t zero = 0;
+  zassert_ok(settings_save_one("tmd/slot", &zero, sizeof(zero)));
+  flash_area_put(FIXED_PARTITION_ID(tmd_slot_a), tmd_fixture_base, MODEL_LEN);
+  erase_area(FIXED_PARTITION_ID(tmd_slot_b));
+  erase_area(FIXED_PARTITION_ID(tmd_staging));
+  zassert_ok(tmd_zephyr_init());
+}
+
+static void* setup_suite(void) {
+  zassert_ok(settings_subsys_init());
+  return NULL;
+}
+
+static void stage(const uint8_t* patch, size_t len) {
+  flash_area_put(FIXED_PARTITION_ID(tmd_staging), patch, len);
+}
+
+ZTEST(tinymldelta_apply, test_staged_patch_builds_the_target) {
+  stage(tmd_fixture_patch, sizeof(tmd_fixture_patch));
+  zassert_equal(tmd_zephyr_apply_staged(sizeof(tmd_fixture_patch)), TMD_STATUS_OK);
+  zassert_equal(active_slot(), 1);
+  zassert_true(area_holds(FIXED_PARTITION_ID(tmd_slot_b), tmd_fixture_target, MODEL_LEN));
+  zassert_true(area_holds(FIXED_PARTITION_ID(tmd_slot_a), tmd_fixture_base, MODEL_LEN),
+               "the active slot is never written");
+}
+
+ZTEST(tinymldelta_apply, test_patch_back_restores_the_base) {
+  stage(tmd_fixture_patch, sizeof(tmd_fixture_patch));
+  zassert_equal(tmd_zephyr_apply_staged(sizeof(tmd_fixture_patch)), TMD_STATUS_OK);
+  /* Slot A still holds the base, so the second apply must erase it first. */
+  stage(tmd_fixture_patch_back, sizeof(tmd_fixture_patch_back));
+  zassert_equal(tmd_zephyr_apply_staged(sizeof(tmd_fixture_patch_back)), TMD_STATUS_OK);
+  zassert_equal(active_slot(), 0);
+  zassert_true(area_holds(FIXED_PARTITION_ID(tmd_slot_a), tmd_fixture_base, MODEL_LEN));
+}
+
+ZTEST(tinymldelta_apply, test_wrong_base_is_refused_before_any_write) {
+  memcpy(g_model, tmd_fixture_base, MODEL_LEN);
+  g_model[100] ^= 0x01;
+  flash_area_put(FIXED_PARTITION_ID(tmd_slot_a), g_model, MODEL_LEN);
+  stage(tmd_fixture_patch, sizeof(tmd_fixture_patch));
+  zassert_equal(tmd_zephyr_apply_staged(sizeof(tmd_fixture_patch)),
+                TMD_STATUS_ERR_INTEGRITY);
+  zassert_equal(active_slot(), 0);
+  zassert_true(area_erased(FIXED_PARTITION_ID(tmd_slot_b)));
+}
+
+ZTEST(tinymldelta_apply, test_corrupt_patch_is_refused_before_any_write) {
+  uint8_t bad[sizeof(tmd_fixture_patch)];
+  memcpy(bad, tmd_fixture_patch, sizeof(bad));
+  bad[sizeof(bad) / 2] ^= 0x10; /* in the records: the whole-patch CRC fails */
+  stage(bad, sizeof(bad));
+  zassert_equal(tmd_zephyr_apply_staged(sizeof(bad)), TMD_STATUS_ERR_INTEGRITY);
+  zassert_equal(active_slot(), 0);
+  zassert_true(area_erased(FIXED_PARTITION_ID(tmd_slot_b)));
+}
+
+ZTEST(tinymldelta_apply, test_wrong_target_digest_is_not_activated) {
+  /* A well-formed patch whose records do not build its stated target: the
+   * whole-patch CRC is recomputed, so only the target digest check fails. */
+  uint8_t bad[sizeof(tmd_fixture_patch)];
+  memcpy(bad, tmd_fixture_patch, sizeof(bad));
+  bad[TARGET_CHK_OFF] ^= 0x01;
+  const uint32_t crc = crc32_ieee(bad, sizeof(bad) - 4);
+  sys_put_le32(crc, &bad[sizeof(bad) - 4]);
+  stage(bad, sizeof(bad));
+  zassert_equal(tmd_zephyr_apply_staged(sizeof(bad)), TMD_STATUS_ERR_INTEGRITY);
+  zassert_equal(active_slot(), 0);
+}
+
+ZTEST(tinymldelta_apply, test_patch_in_memory) {
+  zassert_equal(tmd_apply_patch_from_memory(tmd_fixture_patch, sizeof(tmd_fixture_patch)),
+                TMD_STATUS_OK);
+  zassert_equal(active_slot(), 1);
+  zassert_true(area_holds(FIXED_PARTITION_ID(tmd_slot_b), tmd_fixture_target, MODEL_LEN));
+}
+
+ZTEST(tinymldelta_apply, test_staged_length_past_the_partition) {
+  const struct flash_area* fa = open_area(FIXED_PARTITION_ID(tmd_staging));
+  const uint32_t too_long = (uint32_t)fa->fa_size + 1u;
+  flash_area_close(fa);
+  zassert_equal(tmd_zephyr_apply_staged(too_long), TMD_STATUS_ERR_PARAM);
+  zassert_equal(active_slot(), 0);
+}
+
+ZTEST(tinymldelta_apply, test_layout_comes_from_the_devicetree) {
+  const tmd_layout_t* L = tmd_layout();
+  zassert_not_null(L);
+  zassert_equal(L->slotA.addr, FIXED_PARTITION_OFFSET(tmd_slot_a));
+  zassert_equal(L->slotB.addr, FIXED_PARTITION_OFFSET(tmd_slot_b));
+  zassert_equal(L->slotA.size, FIXED_PARTITION_SIZE(tmd_slot_a));
+  zassert_equal(L->write_block, flash_area_align(tmd_zephyr_slot_area(0)));
+}
+
+ZTEST_SUITE(tinymldelta_apply, NULL, setup_suite, reset_device, NULL, NULL);

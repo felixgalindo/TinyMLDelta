@@ -181,3 +181,42 @@ jobs:
         with:
           name: fuzz-crash
           path: fuzz-out/crash-*
+
+  zephyr:
+    name: Zephyr module (tests on native_sim, nRF52840 DK build)
+    runs-on: ubuntu-latest
+    # Zephyr's own CI image: the Zephyr SDK 0.17.0, west and twister's
+    # Python packages, as Zephyr v4.1.0's CI uses.
+    container:
+      image: ghcr.io/zephyrproject-rtos/ci:v0.27.4
+      options: '--entrypoint /bin/bash'
+    env:
+      ZEPHYR_VERSION: v4.1.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tinymldelta
+      - name: Zephyr ${{ env.ZEPHYR_VERSION }}, with only the modules the two targets need
+        run: |
+          git config --global --add safe.directory '*'
+          west init -m https://github.com/zephyrproject-rtos/zephyr --mr "$ZEPHYR_VERSION" zephyrproject
+          cd zephyrproject
+          west update -o=--depth=1 -n cmsis cmsis_6 hal_nordic picolibc
+          echo "ZEPHYR_SDK_INSTALL_DIR=/opt/toolchains/zephyr-sdk-$(cat zephyr/SDK_VERSION)" >> "$GITHUB_ENV"
+      - name: Run the ztest suite and the sample on native_sim
+        working-directory: zephyrproject
+        run: >
+          west twister -T ../tinymldelta/zephyr -p native_sim
+          -v --inline-logs -O ../twister-native
+      - name: Build the ztest suite and the sample for the nRF52840 DK
+        working-directory: zephyrproject
+        run: >
+          west twister -T ../tinymldelta/zephyr -p nrf52840dk/nrf52840 --build-only
+          -v --inline-logs -O ../twister-nrf52840dk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zephyr-twister
+          path: |
+            twister-native/twister.json
+            twister-nrf52840dk/twister.json
