@@ -28,6 +28,14 @@ and releases will be tagged with a stated wire-format compatibility policy
   `tests/run_all.sh` and CI run it.
 - C integration cases that apply a COPY/ADD patch again after a flash failure
   part-way through the build, as after a reset, and expect the target.
+- `TMD_FEAT_LEGACY_CHUNKS` (default 1). Built with 0, the core rejects
+  positional patches with `TMD_STATUS_ERR_UNSUPPORTED` before writing anything,
+  and leaves out the positional path and the RLE and LZ4 decoders. NOR-flash
+  ports should build with `TMD_FEAT_COPYADD=1 TMD_FEAT_LEGACY_CHUNKS=0`
+  (1,152 B of code on Cortex-M4, no `.bss`). A build with neither apply path
+  is an `#error`.
+- PatchGen re-parses a COPY/ADD patch before writing it out
+  (`validate_copyadd_file`), as it did for positional patches.
 
 ### Changed
 
@@ -58,6 +66,11 @@ and releases will be tagged with a stated wire-format compatibility policy
   true return means it is on disk.
 - The STM32L4 port reports a write block of 8. The ESP32 partition table no
   longer reserves a journal sector.
+- PatchGen refuses `--lz4` with `--copy-add`; ADD payloads are RAW, so the
+  option was ignored.
+- The C integration tests build the NOR port without the positional path, as a
+  NOR port should be built; clang-tidy and `measure_size.sh` add that
+  configuration.
 
 ### Removed
 
@@ -82,6 +95,9 @@ and releases will be tagged with a stated wire-format compatibility policy
   range checks are now overflow-safe.
 - With CRC32 compiled out (`TMD_NO_CHECK`), positional chunks that carried a
   CRC were misparsed, sometimes with success reported and wrong bytes written.
+- PatchGen dropped the metadata options (`--auto-meta`, `--req-arena`,
+  `--tflm-abi`, `--opset-hash`, `--io-hash`) from COPY/ADD patches, so a COPY/ADD
+  patch skipped every guardrail on the device.
 - The logging macro's local variable shadowed the functions' own `P`, so log
   arguments named `P` read the macro's copy (same value; no behaviour change).
 - Lint and type findings in the Python code (unused imports and variables, a

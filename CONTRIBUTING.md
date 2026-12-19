@@ -130,7 +130,8 @@ logging and signature verification. Existing ports to start from:
 
 Set `tmd_layout_t.write_block` to the flash's write-block size, and make the
 slots sector-aligned. For COPY/ADD patches (PatchGen `--copy-add`, core
-`TMD_FEAT_COPYADD=1`) the core then erases the inactive
+`TMD_FEAT_COPYADD=1`, and on NOR flash `TMD_FEAT_LEGACY_CHUNKS=0`) the core
+then erases the inactive
 slot and writes it once, in whole blocks, in order, which NOR flash handles
 without help. Positional patches still write over bytes already programmed:
 they need RAM-like storage or a page cache in the port, as the STM32L4 port

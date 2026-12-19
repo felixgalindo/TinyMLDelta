@@ -45,7 +45,7 @@ Known problems this roadmap fixes:
 
 | Problem | Effect |
 |---------|--------|
-| Positional patches write over bytes they already programmed, at any offset and length | They need storage that rewrites bytes in place: RAM, a file, or a port that keeps a page in RAM (`examples/stm32l4_sensortile/`). On NOR flash the write fails or the target digest check rejects the slot, so the patch is refused, not activated; the ESP32 port is affected. PatchGen emits positional patches by default. Fixed by 1.3. |
+| Positional patches write over bytes they already programmed, at any offset and length | They need storage that rewrites bytes in place: RAM, a file, or a port that keeps a page in RAM (`examples/stm32l4_sensortile/`). On NOR flash the write fails or the target digest check rejects the slot, so the patch is refused, not activated. A NOR port can now compile them out (`TMD_FEAT_LEGACY_CHUNKS=0`), so they are rejected before any write, but PatchGen still emits them by default. Fixed by 1.3. |
 | Chunk CRCs cover payloads only | A flipped bit in a chunk header or the patch header goes undetected. |
 | Guardrails pass when metadata is absent | A patch with no TLVs skips every compatibility check, and PatchGen emits none by default. |
 | The whole patch must be in memory | Unusable when the transport delivers fragments and RAM is small. |
@@ -70,11 +70,11 @@ version 2. The others can land on their own.
 |---|------|-------|-------|
 | 1.1 | **Verify the written slot against the target digest before the flip** | Core | Read back the inactive slot and compare. Reject and leave the active slot unchanged on mismatch. |
 | 1.2 | **Integrity over the whole patch** | PatchGen + core | One CRC32 over header, metadata and all records, checked before any flash write. For staged apply (4.2) it is computed incrementally and checked before the flip. |
-| 1.3 | **Sequential build becomes the only default apply path** | PatchGen + core | PatchGen always emits COPY/ADD. Positional chunks move behind `TMD_FEAT_LEGACY_CHUNKS` (default off) or are removed; see open decisions. |
+| 1.3 | **Sequential build becomes the only default apply path** | PatchGen + core | PatchGen always emits COPY/ADD. Positional chunks move behind `TMD_FEAT_LEGACY_CHUNKS` (default off) or are removed; see open decisions. The flag exists, defaulting to on; both defaults switch with 1.4, because with RAW ADD payloads compressible updates grow (measured: 2,000 zeroed bytes 108 B positional, 2,108 B COPY/ADD; a 175 KB fill 1,484 B and 175 KB; 150 scattered bytes 1,816 B and 2,601 B; a 100-byte insertion 12,192 B and 208 B). |
 | 1.4 | **Compressed ADD payloads** | PatchGen + core | ADD is RAW-only today. Allow RLE and LZ4 so making COPY/ADD the default does not make patches larger. Consider varint lengths for COPY records. |
 | 1.5 | **Overflow-safe bounds checks** | Core | Use subtraction-form or 64-bit comparisons at every range check. |
 | 1.6 | **Remove the per-chunk journal from the core** | Core + ports | Recovery model is: the active slot is never touched, and an interrupted build restarts. The journal port hooks stay optional, for resuming a staged apply (4.2). Affects the POSIX, ESP32 and STM32L4 ports. |
-| 1.7 | **Fail-closed guardrails** | Core + PatchGen | Firmware declares which TLVs are mandatory (`TMD_REQUIRE_META`); a patch missing one is rejected. PatchGen emits metadata by default for `.tflite` inputs, including in COPY/ADD patches, whose writer emits none today. |
+| 1.7 | **Fail-closed guardrails** | Core + PatchGen | Firmware declares which TLVs are mandatory (`TMD_REQUIRE_META`); a patch missing one is rejected. PatchGen emits metadata by default for `.tflite` inputs. (COPY/ADD patches now carry the metadata options PatchGen is given.) |
 | 1.8 | **Slot-capacity check** | PatchGen TLV + core | Reject a target larger than the slot before transmit and again before apply. |
 | 1.9 | **Document the flip contract for ports** | `tinymldelta_ports.h`, POSIX port | `set_active_slot` must be atomic under power loss. Fix the POSIX port to write a temp file and rename. |
 | 1.10 | **Erase first, then write whole blocks in order** | Core + ports | The core erases the inactive slot before building it and writes through a small buffer that emits only aligned, whole write blocks in increasing address order, so every byte is programmed once into erased flash. The port reports its write-block size. Ports no longer need a page cache. |
