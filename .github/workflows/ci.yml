@@ -123,3 +123,54 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y cppcheck
       - name: ruff, mypy, clang-tidy, cppcheck
         run: REQUIRE_ALL=1 tests/lint/run_lint.sh
+
+  c-32bit:
+    name: C tests, 32-bit (-m32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib g++-multilib
+      - run: python -m pip install lz4 tflite
+      - name: Unit, core and fault tests with a 32-bit size_t
+        env:
+          CFLAGS: "-m32 -O1 -g"
+          CXXFLAGS: "-m32 -O1 -g"
+        run: |
+          set -e
+          tests/c/run_unit_tests.sh
+          tests/c/run_core_tests.sh
+          tests/c/run_fault_tests.sh
+
+  size:
+    name: Cortex-M4 cross-compile and code-size budget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
+      - run: python -m pip install pytest
+      - name: Sizes within tests/size/budget.txt
+        run: tests/size/measure_size.sh --check
+      - name: Budget check tests
+        run: python -m pytest tests/python/test_size_budget.py -q
+
+  fuzz:
+    name: Fuzz the apply entry point (libFuzzer, 60 s)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: python -m pip install lz4 tflite
+      - name: Fuzz from the seed corpus under ASan and UBSan
+        env:
+          FUZZ_DIR: ${{ github.workspace }}/fuzz-out
+        run: tests/fuzz/run_fuzz.sh 60
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crash
+          path: fuzz-out/crash-*
