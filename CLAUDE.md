@@ -15,7 +15,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the quality bar and
 | `runtime/include/`, `runtime/src/` | The on-device core and its public headers. `tinymldelta_internal.h` is the wire format (specified in `docs/wire-format.md`); `tinymldelta_ports.h` is the platform interface. |
 | `cli/` | PatchGen and the TFLite metadata helper. |
 | `tests/python/` | pytest suite; `applier.py` is a pure-Python reference applier used as the oracle. |
-| `tests/c/` | C unit tests, the integration harness, and test ports in `tests/c/ports/`. |
+| `tests/c/` | C unit tests, the integration and fault harnesses, and test ports in `tests/c/ports/`. |
 | `tests/lint/`, `tests/size/` | Lint and static-analysis script; Cortex-M4 code-size script. |
 | `examples/` | POSIX demo, ESP32 port, UNO Q demo, envelope and I/O-schema reference code. |
 | `bench/` | Patch-size benchmarks. |

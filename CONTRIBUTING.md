@@ -27,7 +27,7 @@ Optional:
 
 | What | Command |
 |------|---------|
-| All tests (Python, C unit, C integration, example self-tests) | `tests/run_all.sh` |
+| All tests (Python, C unit, C integration, C fault tests, example self-tests) | `tests/run_all.sh` |
 | The same under AddressSanitizer and UndefinedBehaviorSanitizer | `SAN=1 tests/run_all.sh` |
 | Format check, lint and static analysis (clang-format, ruff, mypy, clang-tidy, cppcheck) | `tests/lint/run_lint.sh` |
 | Core code size on Cortex-M4 | `tests/size/measure_size.sh` |

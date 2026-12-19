@@ -114,6 +114,12 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
   anything
 - Base-slot digest verification (`TMD_FEAT_VERIFY_BASE`, default on)
 - Target digest check of the built slot before the flip
+- Tested against corrupt patches and power loss on a NOR-flash simulator
+  (`tests/c/run_fault_tests.sh`). Every single-bit flip and truncation of a set
+  of COPY/ADD patches is rejected or builds exactly the target. Power lost
+  during any erase, program or slot flip leaves the base or the target active,
+  and applying the patch again completes the update. On a device, this also
+  needs the port's flip to meet the contract in `tinymldelta_ports.h`.
 - Guardrails: PatchGen derives the target's arena estimate, TFLite schema
   version, op-set hash and I/O hash from a `.tflite` file (with the `tflite`
   package), and the core checks them against the firmware before writing

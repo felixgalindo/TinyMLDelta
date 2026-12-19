@@ -17,8 +17,11 @@ can be reproduced locally.
 | `c/run_unit_tests.sh` | Builds and runs the unit tests |
 | `c/core_apply_harness.cpp` | Applies one patch, or two in a row (`--then`), through the real C core on a test port. Checks the expected status (`--expect`), that the source slot is never written, and that the active slot moves only on success; NOR options set the write block, an older model in the inactive slot, lenient programming and a failing flash operation |
 | `c/run_core_tests.sh` | Drives the core byte-exact over identical, scattered, growth, shrink, RLE, >64 KB, insertion and LZ4 cases. Each case runs as a COPY/ADD patch on the NOR port built with the core's default features, at write blocks 1, 4 and 8 and with LZ4 over an older model, and on the RAM port (also with CRC32 compiled out); and as positional chunks on the RAM port. Then two updates in a row, restarts after a flash failure part-way through a build, metadata (the TFLite schema version, PatchGen's default patch for a TFLite model, a build that requires tags), and rejections: wrong base, guardrail, missing required tags, formats a build does not apply (old COPY/ADD, COPY/ADD without `TMD_FEAT_COPYADD`, positional patches on NOR), wrong target digest, oversized target, wrapping chunk ranges, a write block that does not divide the slot, flash failures, and crafted COPY/ADD patches: a bad whole-patch CRC, reserved flags and algo, malformed metadata, malformed varints and records, trailing bytes, LZ4 past the window, LZ4 lengths whose sum wraps past 2^32, ADD records in RAW, RLE and LZ4 that run past a `target_len` equal to the slot size, and a cursor short of or past `target_len`; and builds with an integrity option the core does not implement, which must not compile. `--no-writes` checks that a rejection came before any erase or program |
+| `c/fault_harness.cpp` | Adversarial applies on the NOR port: every single-bit flip and every truncation of a valid COPY/ADD patch, as sent (rejected before any write) and with the trailer CRC recomputed (rejected, or exactly the target); and power lost during each erase, program and flip, with the call not done and torn, then the patch applied again (the base or the target active after the loss, the target after the reapply). Every apply also gets the slot checks |
+| `c/run_fault_tests.sh` | Runs every fault-harness mode on four COPY/ADD patches: COPY with RAW and RLE ADD records and metadata, growth, the committed TFLite models, and LZ4 (with the `lz4` package); power loss at write blocks 1 and 8, over an older model, and on lenient flash |
+| `c/harness_common.h` | Status names, file reading and the checked apply shared by the two harnesses |
 | `c/craft_patch.py` | Writes otherwise valid patches with one bad record or header field, for the rejection cases; three valid COPY/ADD patches that use every ADD encoding, a full LZ4 window and metadata tags the core skips; and an old COPY/ADD patch, which the core no longer applies |
-| `c/ports/tmd_port_nor.h` | NOR-flash simulator port: sector erase, whole write blocks, each block programmed once between erases (or AND-programmed in lenient mode); counts erases and programs per sector; fault injection |
+| `c/ports/tmd_port_nor.h` | NOR-flash simulator port: sector erase, whole write blocks, each block programmed once between erases (or AND-programmed in lenient mode); counts erases and programs per sector; a failing erase or program call; power loss during a chosen erase, program or flip call, with the call not done or torn |
 | `c/ports/tmd_port_ram.h` | RAM-backed test port, for positional patches, which rewrite bytes in place |
 | `c/common.sh` | Shared compiler settings and the strict warning set |
 | `lint/run_lint.sh` | Format check (clang-format, ruff format), ruff, mypy, clang-tidy and cppcheck |
@@ -31,8 +34,9 @@ exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
 POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
-Current counts: 130 pytest, 86 C unit checks, 142 C integration cases, 3 example
-self-tests.
+Current counts: 130 pytest, 86 C unit checks, 142 C integration cases, 32 fault
+checks (20,882 corrupt patches and 160 power-loss cases), 3 example self-tests.
+Counted with the `lz4` and `tflite` packages installed.
 
 ## Run locally
 
@@ -64,9 +68,9 @@ their own Makefile flags (`-std=c99 -Wall -Wextra`).
 | Job | What |
 |-----|------|
 | `python-tests` | pytest with coverage (XML artifact) |
-| `c-sanitizers` (gcc, clang) | unit tests, examples and core integration under ASan + UBSan |
-| `c-valgrind` | unit tests, examples and core integration under valgrind (`--leak-check=full`) |
-| `c-coverage` | unit and integration tests built `--coverage`; gcovr HTML artifact; fails below 70% core line coverage |
+| `c-sanitizers` (gcc, clang) | unit tests, examples, core integration and fault tests under ASan + UBSan |
+| `c-valgrind` | unit tests, examples, core integration and fault tests under valgrind (`--leak-check=full`) |
+| `c-coverage` | unit, integration and fault tests built `--coverage`; gcovr HTML artifact; fails below 70% core line coverage |
 | `lint` | `tests/lint/run_lint.sh` with every tool required |
 
 ## Notes

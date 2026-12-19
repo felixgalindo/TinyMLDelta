@@ -50,6 +50,16 @@ and releases will be tagged with a stated wire-format compatibility policy
 - PatchGen `--no-meta`, which writes no derived metadata, and `--slot-size
   BYTES`, which refuses a base or target model larger than the device's slot
   and writes nothing.
+- `tests/c/run_fault_tests.sh`, a corruption matrix and power-fail injection
+  on the NOR test port. Every single-bit flip and every truncation of four
+  COPY/ADD patches must be rejected before any write, or, with the trailer CRC
+  recomputed, rejected or build exactly the target. Power lost during each
+  erase, program and slot flip, with the call not done and torn, must leave
+  the base or the target active, and applying the patch again must leave the
+  target active. The core passed without changes. `run_all.sh` and the ASan,
+  valgrind and coverage CI jobs run it.
+- The NOR test port can cut the power during a chosen erase, program or flip
+  call, and the shared harness code is in `tests/c/harness_common.h`.
 
 ### Changed
 
@@ -161,3 +171,5 @@ and releases will be tagged with a stated wire-format compatibility policy
   STM32L4 host tool).
 - Builds with CRC32 or RLE compiled out declared variables they never used, so
   they failed with `-Werror`.
+- The `scattered` C test case seeded its edits from Python's string hash, which
+  changes per process, so it tested a different target on every run.
