@@ -39,10 +39,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: python -m pip install lz4
+      # -fno-sanitize-recover=all makes a UBSan report fail the job, not just print.
       - name: Build + run under ASan/UBSan
         env:
-          SAN_C: "-std=c99 -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
-          SAN_CXX: "-std=c++11 -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
+          SAN_C: "-std=c99 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1"
+          SAN_CXX: "-std=c++11 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1"
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: |

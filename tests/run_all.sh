@@ -21,7 +21,9 @@ export CC CXX
 
 san_c="" san_cxx="" san_ex=""
 if [ "${SAN:-0}" = "1" ]; then
-  s="-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
+  # -fno-sanitize-recover=all: a UBSan report aborts the run instead of only
+  # printing, so undefined behaviour fails the suite.
+  s="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1"
   san_c="$s"; san_cxx="$s"
   # The example Makefiles take CFLAGS whole, so repeat their standard and warnings.
   san_ex="-std=c99 -Wall -Wextra $s"
