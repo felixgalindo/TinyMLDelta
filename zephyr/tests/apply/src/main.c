@@ -9,6 +9,7 @@
  * License: Apache-2.0
  */
 
+#include <errno.h>
 #include <string.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/storage/flash_map.h>
@@ -181,6 +182,29 @@ ZTEST(tinymldelta_apply, test_layout_comes_from_the_devicetree) {
 }
 
 static void report(const char* line) { printk("  %s\n", line); }
+
+/* A stored slot that is not one byte of 0 or 1 is an error, not slot 0:
+ * settings_load_subtree_direct() returns 0 whatever its callback finds, so
+ * the port must carry the error out itself. */
+ZTEST(tinymldelta_apply, test_stored_slot_that_cannot_be_read_fails_init) {
+  const uint8_t two = 2;
+  zassert_ok(settings_save_one("tmd/slot", &two, sizeof(two)));
+  zassert_equal(tmd_zephyr_init(), -EINVAL, "slot 2 was read as a slot");
+  zassert_is_null(tmd_ports(), "the port is ready after a failed init");
+  const uint8_t pair[2] = {1, 1};
+  zassert_ok(settings_save_one("tmd/slot", pair, sizeof(pair)));
+  zassert_equal(tmd_zephyr_init(), -EINVAL, "a 2-byte record was read as a slot");
+}
+
+/* The flip is stored, not just remembered: each stage after the first reads
+ * the slot through a fresh tmd_zephyr_init(), as the next boot would. */
+ZTEST(tinymldelta_apply, test_flip_survives_a_reset) {
+  zassert_equal(tmd_conformance_persist(1, report), 0);
+  zassert_ok(tmd_zephyr_init());
+  zassert_equal(tmd_conformance_persist(2, report), 0);
+  zassert_ok(tmd_zephyr_init());
+  zassert_equal(tmd_conformance_persist(3, report), 0);
+}
 
 /* The checks every port must pass, through this one: the flash, the CRC, the
  * flip and an apply. It erases and overwrites both slots, which the next

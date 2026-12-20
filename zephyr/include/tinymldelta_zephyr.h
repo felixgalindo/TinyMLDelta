@@ -32,7 +32,8 @@ extern "C" {
  * Call once, after settings_subsys_init() and before any apply. Fails when
  * the slot partitions cannot be opened, differ in size, sit on different
  * devices, or have a write-block size that does not divide
- * TMD_SCRATCH_SZ, or when the stored slot cannot be read.
+ * TMD_SCRATCH_SZ, or when the stored slot cannot be read or is not one byte
+ * of 0 or 1 (-EINVAL). Without a stored slot, slot 0 is active.
  *
  * @return 0, or a negative errno.
  */

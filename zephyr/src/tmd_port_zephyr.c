@@ -65,17 +65,64 @@ static uint32_t port_crc32(const void* buf, size_t len) {
 
 /* -------------------- Active slot -------------------- */
 
+/* The stored slot, or why it could not be read. */
+typedef struct {
+  uint8_t slot;
+  int err;
+} slot_record_t;
+
+/* Reads the stored slot into the slot_record_t at param. A missing key leaves
+ * it as it was. settings_load_subtree_direct() returns 0 whatever this
+ * returns, so an unreadable record is reported through err instead. */
+static int slot_loaded(const char* key, size_t len, settings_read_cb read_cb,
+                       void* cb_arg, void* param) {
+  ARG_UNUSED(key);
+  slot_record_t* rec = param;
+  uint8_t v = 0;
+  if (len != sizeof(v)) {
+    rec->err = -EINVAL;
+    return 0;
+  }
+  const ssize_t n = read_cb(cb_arg, &v, sizeof(v));
+  if (n < 0) {
+    rec->err = (int)n;
+  } else if (n != (ssize_t)sizeof(v) || v > 1u) {
+    rec->err = -EINVAL;
+  } else {
+    rec->slot = v;
+    rec->err = 0;
+  }
+  return 0;
+}
+
+/* The slot the next boot reads: 0 without a record, an error for a record
+ * that is not one byte of 0 or 1 or cannot be read. */
+static int load_active(uint8_t* out) {
+  slot_record_t rec = {0u, 0};
+  int rc = settings_load_subtree_direct(TMD_SLOT_KEY, slot_loaded, &rec);
+  if (rc == 0) rc = rec.err;
+  if (rc == 0) *out = rec.slot;
+  return rc;
+}
+
 static uint8_t port_get_active_slot(void) { return g_active; }
 
-/* settings_save_one() returns once the new record is stored. The settings
- * backends NVS and ZMS write a record's data first and the entry that indexes
- * it last, and ignore an entry whose CRC fails, so after a power loss the next
- * boot reads the old value or the new one; both slots then hold a complete
- * model (the flip contract in tinymldelta_ports.h). */
+/* settings_save_one() returns once the new record is stored. NVS writes a
+ * record's data first and the entry that indexes it last; ZMS keeps a record
+ * this small inside its entry. Both ignore an entry whose CRC fails, so after
+ * a power loss the next boot reads the old value or the new one; both slots
+ * then hold a complete model (the flip contract in tinymldelta_ports.h). */
 static bool port_set_active_slot(uint8_t idx) {
-  if (idx > 1u || settings_save_one(TMD_SLOT_KEY, &idx, sizeof(idx)) != 0) return false;
-  g_active = idx;
-  return true;
+  if (idx > 1u) return false;
+  if (settings_save_one(TMD_SLOT_KEY, &idx, sizeof(idx)) == 0) {
+    g_active = idx;
+    return true;
+  }
+  /* The save failed, but it may have stored the record first. Read back what
+   * the next boot will read, so get_active_slot() reports it; if that read
+   * fails too, the old value stays. */
+  (void)load_active(&g_active);
+  return false;
 }
 
 #if TMD_FEAT_LOG
@@ -109,19 +156,6 @@ const tmd_ports_t* tmd_ports(void) { return g_ready ? &g_ports : NULL; }
 const tmd_layout_t* tmd_layout(void) { return g_ready ? &g_layout : NULL; }
 
 /* -------------------- Setup -------------------- */
-
-/* Reads the stored slot; a missing key leaves slot 0. */
-static int slot_loaded(const char* key, size_t len, settings_read_cb read_cb,
-                       void* cb_arg, void* param) {
-  ARG_UNUSED(key);
-  uint8_t v = 0;
-  if (len != sizeof(v) || read_cb(cb_arg, &v, sizeof(v)) != (ssize_t)sizeof(v) ||
-      v > 1u) {
-    return -EINVAL;
-  }
-  *(uint8_t*)param = v;
-  return 0;
-}
 
 /* True when the area starts and ends on erase-page boundaries. */
 static bool page_aligned(const struct flash_area* fa) {
@@ -167,7 +201,7 @@ int tmd_zephyr_init(void) {
   g_layout.write_block = (uint32_t)block;
 
   uint8_t active = 0;
-  int rc = settings_load_subtree_direct(TMD_SLOT_KEY, slot_loaded, &active);
+  int rc = load_active(&active);
   if (rc != 0) return rc;
   g_active = active;
   g_ready = true;

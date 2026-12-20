@@ -19,7 +19,7 @@ if TINYMLDELTA
 config TINYMLDELTA_PORT
 	bool "Zephyr port"
 	default y
-	depends on SETTINGS
+	depends on SETTINGS_NVS || SETTINGS_ZMS
 	help
 	  tmd_ports() and tmd_layout() for Zephyr: the slots are the
 	  devicetree fixed partitions labelled tmd_slot_a and tmd_slot_b,
@@ -27,6 +27,10 @@ config TINYMLDELTA_PORT
 	  subsystem under "tmd/slot". Also provides tmd_zephyr_apply_staged()
 	  for a patch in the tmd_staging partition. Turn it off to supply
 	  your own port.
+
+	  It needs the NVS or ZMS settings backend: after a power loss
+	  during a save, both read back the old record or the new one,
+	  which the flip contract in tinymldelta_ports.h asks for.
 
 config TINYMLDELTA_COPYADD
 	bool "COPY/ADD format (TMD_FEAT_COPYADD)"
