@@ -151,7 +151,7 @@ the commands above.
 | 4 | One byte changed inside a chunk payload | rejected (chunk CRC), model unchanged |
 | 5 | Small patch of 328 bytes and 4 chunks | applied, model matches |
 | 6 | Patch made for a different base model | rejected (base digest), model unchanged |
-| 7 | `examples/posix` base to target, patch from the current PatchGen | applied, model matches |
+| 7 | `examples/posix` base to target, positional patch from PatchGen at the time | applied, model matches |
 | 8 | Chunk aimed outside the inactive slot, into the running slot | refused by the port, model unchanged |
 | 9 | Chunk aimed at the application's flash | refused by the port, application unchanged |
 | 10 | Half-written journal record left in flash before the patch | record ignored, model matches |

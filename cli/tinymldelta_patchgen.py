@@ -82,8 +82,8 @@ ENC_LZ4 = 2  # raw LZ4 block (device needs TMD_FEAT_LZ4TINY)
 # Header flag bit: the patch body is a COPY/ADD opcode stream (structure-aware,
 # serialization-reshuffle-robust) instead of positional overwrite chunks.
 FLAG_COPYADD = 0x0001
-OP_ADD = 0  # [op u8=0][enc u8][len u32][crc u32?][data...]  -> write decoded at cursor
-OP_COPY = 1  # [op u8=1][src_off u32][len u32]                -> copy from active slot
+OP_ADD = 0  # COPY/ADD: [op u8=0][enc u8][len varint][payload]  -> decode and write at the cursor
+OP_COPY = 1  # COPY/ADD: [op u8=1][src varint][len varint]        -> copy from the active slot
 
 #: Max encoded payload per chunk. The chunk `len` field is uint16, so a single
 #: chunk payload may not exceed this. Larger diff regions are split.
