@@ -5,7 +5,8 @@ The module's tests run in CI's Zephyr job; these checks need no Zephyr tree:
 - the committed fixture is what zephyr/fixtures/make_fixture.py writes;
 - every option in tinymldelta_config.h is mapped from Kconfig in
   zephyr/CMakeLists.txt, or listed there as not mapped;
-- each Kconfig default equals the core's default;
+- each mapping sets the macro the Kconfig option's prompt names, and the
+  option's default equals the core's default for that macro;
 - module.yml names files that exist;
 - each board's partitions: two slots of equal size, page-aligned, not
   overlapping each other, the staging partition or the settings storage;
@@ -52,6 +53,20 @@ def core_default(name):
     return eval(value, {})  # a literal or a product, "(64 * 1024)"
 
 
+def cmake_mappings():
+    """[(Kconfig option, core macro)], as zephyr/CMakeLists.txt maps them."""
+    cmake = read("CMakeLists.txt")
+    pairs = re.findall(r"tmd_bool\((TMD_\w+) CONFIG_(TINYMLDELTA\w+)\)", cmake)
+    pairs += re.findall(r"\b(TMD_\w+)=\$\{CONFIG_(TINYMLDELTA\w+)\}", cmake)
+    return sorted((option, macro) for macro, option in pairs)
+
+
+def kconfig_prompts():
+    """{name: prompt} for each option in zephyr/Kconfig that has one."""
+    text = read("Kconfig")
+    return dict(re.findall(r'^(?:menu)?config (\w+)\n\s*(?:bool|int|hex) "([^"]*)"', text, re.M))
+
+
 def kconfig_options():
     """{name: default} for each option in zephyr/Kconfig."""
     options = {}
@@ -96,27 +111,17 @@ def test_every_kconfig_option_is_used():
     assert "CONFIG_TINYMLDELTA" not in port, "the port reads the core's macros, not Kconfig"
 
 
-@pytest.mark.parametrize(
-    "option, macro",
-    [
-        ("TINYMLDELTA_SCRATCH_SIZE", "TMD_SCRATCH_SZ"),
-        ("TINYMLDELTA_READ_SIZE", "TMD_READ_SZ"),
-        ("TINYMLDELTA_LZ4_WINDOW", "TMD_LZ4_WINDOW"),
-        ("TINYMLDELTA_REQUIRE_META", "TMD_REQUIRE_META"),
-        ("TINYMLDELTA_FIRMWARE_ARENA_BYTES", "TMD_FIRMWARE_ARENA_BYTES"),
-        ("TINYMLDELTA_FIRMWARE_TFLM_ABI", "TMD_FIRMWARE_TFLM_ABI"),
-        ("TINYMLDELTA_FIRMWARE_OPSET_HASH", "TMD_FIRMWARE_OPSET_HASH"),
-        ("TINYMLDELTA_FIRMWARE_IO_HASH", "TMD_FIRMWARE_IO_HASH"),
-        ("TINYMLDELTA_COPYADD", "TMD_FEAT_COPYADD"),
-        ("TINYMLDELTA_RLE", "TMD_FEAT_RLE"),
-        ("TINYMLDELTA_LZ4", "TMD_FEAT_LZ4TINY"),
-        ("TINYMLDELTA_LEGACY_CHUNKS", "TMD_FEAT_LEGACY_CHUNKS"),
-        ("TINYMLDELTA_VERIFY_BASE", "TMD_FEAT_VERIFY_BASE"),
-        ("TINYMLDELTA_VERIFY_SIG", "TMD_FEAT_VERIFY_SIG"),
-        ("TINYMLDELTA_LOG", "TMD_FEAT_LOG"),
-        ("TINYMLDELTA_ENFORCE_IO_HASH", "TMD_ENFORCE_IO_HASH"),
-    ],
-)
+def test_each_option_sets_the_macro_its_prompt_names():
+    """A swapped mapping, TMD_FEAT_RLE from the COPY/ADD option say, fails here
+    even when the two defaults agree."""
+    pairs = cmake_mappings()
+    assert len(pairs) == 16, pairs
+    prompts = kconfig_prompts()
+    for option, macro in pairs:
+        assert prompts[option].endswith(f"({macro})"), (option, macro, prompts[option])
+
+
+@pytest.mark.parametrize("option, macro", cmake_mappings())
 def test_kconfig_default_is_the_core_default(option, macro):
     default = kconfig_options()[option]
     if default is None or default in ("y", "n"):
