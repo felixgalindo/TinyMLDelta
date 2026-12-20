@@ -101,7 +101,7 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
   updates), and built with erase-first, whole-block writes, so they work on NOR
   flash. A NOR-flash device builds with `TMD_FEAT_LEGACY_CHUNKS=0`, which
   compiles the positional path out and rejects positional patches before writing
-  anything (1,892 B of code on Cortex-M4, 2,140 B with LZ4;
+  anything (1,892 B of code on Cortex-M4, 2,148 B with LZ4;
   `tests/size/measure_size.sh`). PatchGen still writes positional patches by
   default; the COPY/ADD format becomes the default in the next step of the
   roadmap.

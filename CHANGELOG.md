@@ -45,7 +45,7 @@ and releases will be tagged with a stated wire-format compatibility policy
   `TMD_FEAT_COPYADD=1`. It checks the length, the whole-patch CRC, `algo` and
   `flags` before anything else, then builds the inactive slot record by record,
   decoding RLE and (with `TMD_FEAT_LZ4TINY`) LZ4 ADD payloads into the slot
-  writer. Code on Cortex-M4 for a NOR-flash build: 1,892 B, or 2,140 B with
+  writer. Code on Cortex-M4 for a NOR-flash build: 1,892 B, or 2,148 B with
   LZ4 (`tests/size/measure_size.sh`, which adds that configuration). Without
   `TMD_FEAT_COPYADD` a COPY/ADD patch is rejected with
   `TMD_STATUS_ERR_UNSUPPORTED` before any flash write.
@@ -90,6 +90,12 @@ and releases will be tagged with a stated wire-format compatibility policy
   where the base digest is checked.
 - The LZ4 decode window is one static buffer shared by positional chunks and
   ADD records.
+- The LZ4 decoder bounds each literal and match length as its extension bytes
+  add up. An ADD length is 32 bits, so a 16.8 MB record could otherwise wrap
+  the sum past the window check.
+- `TMD_USE_SHA256` and `TMD_USE_CMAC_CRC` are an `#error`. Neither is
+  implemented, and a build with one compiled the whole-patch CRC and the
+  digests out, so it checked nothing.
 
 ### Removed
 
