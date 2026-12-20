@@ -125,6 +125,7 @@ docker-data/
 
 # POSIX demo runtime artifacts
 examples/posix/active_slot.txt
+examples/posix/regen/
 examples/posix/--size
 
 # UnoQ demo generated artifacts

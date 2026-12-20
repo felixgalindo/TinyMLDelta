@@ -10,8 +10,9 @@
 #   ./run_demo.sh --regen-models  # make new ones first (needs TensorFlow)
 #
 # Steps:
-#   1) With --regen-models, generate base.tflite and target.tflite using
-#      examples/modelgen/make_models.py; otherwise use the committed ones
+#   1) With --regen-models, generate base.tflite and target.tflite in
+#      examples/posix/regen/ using examples/modelgen/make_models.py, and use
+#      those; otherwise use the committed ones
 #   2) Run CLI patch generator to produce examples/posix/patch.tmd
 #   3) Build POSIX demo (demo_apply)
 #   4) Create a simulated flash.bin with two model slots (A/B)
@@ -27,8 +28,8 @@ for arg in "$@"; do
     --regen-models) REGEN_MODELS=true ;;
     -h|--help)
       echo "Usage: $0 [--regen-models]"
-      echo "  --regen-models  generate new models with TensorFlow instead of using the"
-      echo "                  committed examples/modelgen/*.tflite"
+      echo "  --regen-models  generate new models with TensorFlow, in examples/posix/regen/,"
+      echo "                  instead of using the committed examples/modelgen/*.tflite"
       exit 0 ;;
     *) echo "Unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -44,6 +45,7 @@ POSIX_DIR="${REPO_ROOT}/examples/posix"
 PATCHGEN_PY="${REPO_ROOT}/cli/tinymldelta_patchgen.py"
 VERIFY_FLASH_PY="${POSIX_DIR}/verify_flash.py"
 
+REGEN_DIR="${POSIX_DIR}/regen"
 BASE_TFLITE="${MODEL_DIR}/base.tflite"
 TARGET_TFLITE="${MODEL_DIR}/target.tflite"
 PATCH_FILE="${POSIX_DIR}/patch.tmd"
@@ -55,10 +57,12 @@ echo "[run_demo] POSIX demo dir  = ${POSIX_DIR}"
 #-----------------------------------------------------------------------------
 # Step 1: Generate base.tflite and target.tflite
 #-----------------------------------------------------------------------------
+# New models go to regen/ (ignored by git), never over the committed pair.
 if ${REGEN_MODELS} || [ ! -f "${BASE_TFLITE}" ] || [ ! -f "${TARGET_TFLITE}" ]; then
-  echo "[run_demo] Step 1: generate base.tflite and target.tflite"
-  cd "${MODEL_DIR}"
-  python3 make_models.py
+  echo "[run_demo] Step 1: generate base.tflite and target.tflite in ${REGEN_DIR}"
+  python3 "${MODEL_DIR}/make_models.py" --out-dir "${REGEN_DIR}"
+  BASE_TFLITE="${REGEN_DIR}/base.tflite"
+  TARGET_TFLITE="${REGEN_DIR}/target.tflite"
 else
   echo "[run_demo] Step 1: use the committed models (--regen-models makes new ones)"
 fi
@@ -90,8 +94,8 @@ echo "[run_demo] Target model size: $(printf "%8d" "${TARGET_SIZE}") bytes"
 echo "[run_demo] Step 3: build POSIX demo"
 
 cd "${POSIX_DIR}"
-make clean >/dev/null 2>&1 || true
-make all
+"${MAKE:-make}" clean >/dev/null 2>&1 || true
+"${MAKE:-make}" all
 
 #-----------------------------------------------------------------------------
 # Step 4: Create simulated flash image (flash.bin)
