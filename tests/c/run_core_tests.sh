@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # Integration test: drive the real TinyMLDelta C core over several base->target
-# cases (TF-free). For each case: generate blobs -> PatchGen -> apply via the
-# core harness -> assert the result equals the target byte-for-byte.
+# cases (TF-free). Each case is generated, turned into a patch by PatchGen and
+# applied through core_apply_harness.cpp on a test port; the result must equal
+# the target byte-for-byte. The RAM port runs each case's own patch type, the
+# NOR-flash port runs a COPY/ADD patch of the same case. Negative cases must be
+# rejected with the expected status, leaving the active slot as it was (the
+# harness checks that).
 #
-# Honors CXX / CC / CXXFLAGS so CI can build with sanitizers.
+# Honors CC, CXX, CFLAGS, CXXFLAGS and the warning flags (see common.sh), PY,
+# and RUNNER, which wraps the apply binary (for example valgrind).
 # License: Apache-2.0
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=common.sh
+. "$HERE/common.sh"
 PY="${PY:-python3}"
-CC="${CC:-cc}"
-CXX="${CXX:-c++}"
-CXXFLAGS="${CXXFLAGS:--std=c++11 -O1 -g}"
-CFLAGS="${CFLAGS:--std=c99 -O1 -g}"
 SLOT=262144
 
 # Persistent build dir (BUILD_DIR) keeps object + gcov data for the coverage job;
@@ -24,24 +27,71 @@ else
   WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 fi
 
-INC="-I$ROOT/runtime/include -I$ROOT/examples/UnoQ_TinyMLDeltaDemo/common"
+INC="-I$ROOT/runtime/include -I$HERE/ports"
 
-echo "[build] compiling core + harness"
-$CC $CFLAGS -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1 $INC -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/core.o"
-$CXX $CXXFLAGS $INC -c "$HERE/core_apply_harness.cpp" -o "$WORK/harness.o"
-$CXX $CXXFLAGS "$WORK/core.o" "$WORK/harness.o" -o "$WORK/core_apply"
+# Every binary links the core with the same features; they differ in the port,
+# in whether positional (legacy) chunks are compiled in, and, for nocheck, in
+# having CRC32 compiled out.
+FEATS="-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1"
+build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/core_apply
+  local name=$1
+  shift
+  mkdir -p "$WORK/$name"
+  # shellcheck disable=SC2086  # flag lists are intentionally word-split
+  $CC $CFLAGS $TMD_STD_CFLAGS $TMD_WARN_CFLAGS $FEATS "$@" $INC \
+    -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/$name/core.o"
+  # shellcheck disable=SC2086
+  $CXX $CXXFLAGS $TMD_STD_CXXFLAGS $TMD_WARN_CXXFLAGS $FEATS "$@" $INC \
+    -c "$HERE/core_apply_harness.cpp" -o "$WORK/$name/harness.o"
+  # shellcheck disable=SC2086
+  $CXX $CXXFLAGS "$WORK/$name/core.o" "$WORK/$name/harness.o" -o "$WORK/$name/core_apply"
+}
+echo "[build] core + harness: RAM port (logging on), NOR-flash port as a NOR port builds it"
+echo "        (positional chunks compiled out), NOR-flash port with positional chunks, RAM port"
+echo "        with CRC32 compiled out"
+build ram -DTMD_FEAT_LOG=1
+build nor -DTMD_TEST_PORT_NOR -DTMD_FEAT_LEGACY_CHUNKS=0
+build norlegacy -DTMD_TEST_PORT_NOR -DTMD_FEAT_LEGACY_CHUNKS=1
+build nocheck -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1
+
+pass=0
+fail=0
+# check <label> <binary> <expected-output-or-empty> <harness args...>
+# Runs the harness (which checks the status and the slot invariants itself) and,
+# for a successful apply, compares its output with the expected target. The
+# core's log goes to a file and is shown only when the case fails.
+check() {
+  local label=$1 bin=$2 want=$3
+  shift 3
+  rm -f "$WORK/out.bin"
+  local why=""
+  if ! ${RUNNER:-} "$WORK/$bin/core_apply" "$@" 2>"$WORK/stderr.log"; then
+    why="$({ grep -v '^\[TMD\]' "$WORK/stderr.log" || true; } | tail -n 5)"
+    [ -n "$why" ] || why="harness failed; see the core log"
+  elif [ -n "$want" ] && ! cmp -s "$WORK/out.bin" "$want"; then
+    why="output differs from the expected target"
+  fi
+  if [ -z "$why" ]; then
+    echo "  [PASS] $label"
+    pass=$((pass + 1))
+  else
+    echo "  [FAIL] $label"
+    echo "$why" | sed 's/^/         /'
+    fail=$((fail + 1))
+  fi
+}
 
 gen() {  # gen <kind> <base.bin> <target.bin>
   "$PY" - "$1" "$2" "$3" <<'PY'
 import sys, random
 kind, bp, tp = sys.argv[1], sys.argv[2], sys.argv[3]
-rng = random.Random(hash(kind) & 0xffff)
 def rnd(n,s): r=random.Random(s); return bytes(r.randrange(256) for _ in range(n))
 if kind == "identical":
     base = rnd(4000, 1); target = base
 elif kind == "scattered":
     base = bytearray(rnd(8000, 2)); target = bytearray(base)
-    for _ in range(150): target[rng.randrange(len(target))] ^= 0xFF
+    r2 = random.Random(16)
+    for _ in range(150): target[r2.randrange(len(target))] ^= 0xFF
     base, target = bytes(base), bytes(target)
 elif kind == "growth":
     base = rnd(4000, 3); target = base + rnd(1200, 4)
@@ -73,45 +123,140 @@ PY
 }
 
 PATCHGEN="$ROOT/cli/tinymldelta_patchgen.py"
+patchgen() { "$PY" "$PATCHGEN" "$@" --algo crc32 >/dev/null; }
 KINDS="identical scattered growth shrink rle large copyadd_basic copyadd_shift"
 if "$PY" -c "import lz4" >/dev/null 2>&1; then KINDS="$KINDS lz4"; fi
-fail=0
+B="$WORK/base.bin" T="$WORK/target.bin" O="$WORK/out.bin"
+WRITE_BLOCKS="1 4 8"
+# An older model left in the inactive slot, as it is for every update after
+# the first. Larger than most cases so stale bytes remain past their end.
+"$PY" -c 'import random, sys; r = random.Random(31); open(sys.argv[1], "wb").write(bytes(r.randrange(256) for _ in range(20000)))' "$WORK/old.bin"
+
+echo "[cases] own patch type on the RAM port, also with CRC32 compiled out; COPY/ADD on the NOR port"
 for kind in $KINDS; do
-  gen "$kind" "$WORK/base.bin" "$WORK/target.bin"
+  gen "$kind" "$B" "$T"
   case "$kind" in
     lz4)        EXTRA="--lz4 --lz4-window 4096" ;;
     copyadd_*)  EXTRA="--copy-add" ;;
     *)          EXTRA="" ;;
   esac
-  "$PY" "$PATCHGEN" "$WORK/base.bin" "$WORK/target.bin" "$WORK/patch.tmd" --algo crc32 $EXTRA >/dev/null
-  ${RUNNER:-} "$WORK/core_apply" "$WORK/base.bin" "$WORK/patch.tmd" "$WORK/out.bin" "$SLOT"
-  if cmp -s "$WORK/out.bin" "$WORK/target.bin"; then
-    echo "  [PASS] $kind"
-  else
-    echo "  [FAIL] $kind (reconstructed != target)"; fail=1
-  fi
+  # shellcheck disable=SC2086
+  patchgen "$B" "$T" "$WORK/patch.tmd" $EXTRA
+  check "$kind (ram)" ram "$T" "$B" "$WORK/patch.tmd" "$O" "$SLOT"
+  # The patch carries chunk CRCs; a build without CRC32 must skip them.
+  check "$kind (ram, crc32 compiled out)" nocheck "$T" "$B" "$WORK/patch.tmd" "$O" "$SLOT"
+  patchgen "$B" "$T" "$WORK/ca.tmd" --copy-add
+  for wb in $WRITE_BLOCKS; do
+    check "$kind copy/add (nor, write block $wb)" nor "$T" --write-block "$wb" \
+      "$B" "$WORK/ca.tmd" "$O" "$SLOT"
+  done
+  check "$kind copy/add over an older model (nor, write block 8)" nor "$T" --write-block 8 \
+    --old "$WORK/old.bin" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
 done
 
-# Negative test: a patch built for baseA must be REJECTED when applied onto a
-# different baseB (base-digest guard). Expect core_apply to exit non-zero.
+# baseA -> targetA -> target2 for the update sequence; baseB has baseA's length
+# but different content.
 "$PY" - "$WORK" <<'PY'
 import sys, random
 W = sys.argv[1]
 def rnd(n, s): r = random.Random(s); return bytes(r.randrange(256) for _ in range(n))
-baseA, baseB = rnd(8000, 21), rnd(8000, 22)      # same length, different content
+baseA, baseB = rnd(8000, 21), rnd(8000, 22)
 target = bytearray(baseA)
 for i in range(100, 300): target[i] ^= 0xAA
+target2 = target[:5000] + rnd(300, 23) + target[5000:]
 open(W + "/baseA.bin", "wb").write(baseA)
 open(W + "/baseB.bin", "wb").write(baseB)
 open(W + "/targetA.bin", "wb").write(bytes(target))
+open(W + "/target2.bin", "wb").write(bytes(target2))
 PY
-"$PY" "$PATCHGEN" "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/patchA.tmd" --algo crc32 >/dev/null
-if ${RUNNER:-} "$WORK/core_apply" "$WORK/baseB.bin" "$WORK/patchA.tmd" "$WORK/out.bin" "$SLOT" >/dev/null 2>&1; then
-  echo "  [FAIL] wrongbase (patch for baseA was NOT rejected on baseB)"; fail=1
-else
-  echo "  [PASS] wrongbase (rejected: base digest mismatch)"
-fi
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/patchA.tmd"
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/patchA_ca.tmd" --copy-add
+patchgen "$WORK/targetA.bin" "$WORK/target2.bin" "$WORK/patch2_ca.tmd" --copy-add
+
+echo "[sequence] two updates in a row; the second builds into the slot that holds the base"
+for wb in $WRITE_BLOCKS; do
+  check "baseA -> targetA -> target2, copy/add (nor, write block $wb)" nor "$WORK/target2.bin" \
+    --write-block "$wb" --then "$WORK/patch2_ca.tmd" "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+done
+
+echo "[negative] rejected, active slot unchanged"
+# A patch built for baseA must be rejected on a different baseB (base digest).
+check "wrong base (ram)" ram "" --expect INTEGRITY "$WORK/baseB.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+check "wrong base, copy/add (nor)" nor "" --expect INTEGRITY --no-writes \
+  "$WORK/baseB.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+
+# Metadata TLVs reach COPY/ADD patches: within the firmware's limits the patch
+# applies; over them the guardrail rejects it before anything is written.
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/meta_ok.tmd" --copy-add --req-arena 4096
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/meta_big.tmd" --copy-add --req-arena 1000000
+check "copy/add with metadata within limits (nor, write block 8)" nor "$WORK/targetA.bin" \
+  --write-block 8 "$WORK/baseA.bin" "$WORK/meta_ok.tmd" "$O" "$SLOT"
+check "guardrail, copy/add (nor)" nor "" --expect GUARDRAIL --no-writes \
+  "$WORK/baseA.bin" "$WORK/meta_big.tmd" "$O" "$SLOT"
+
+# Records whose offset + length wraps past 2^32 (craft_patch.py). Without
+# overflow-safe checks the RAW, RLE and LZ4 chunks land in the active slot.
+for c in raw-wrap:PARAM rle-wrap:PARAM lz4-wrap:PARAM copy-wrap:PARAM add-wrap:HDR; do
+  "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+  check "${c%%:*} (ram)" ram "" --expect "${c#*:}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+done
+
+# COPY/ADD records whose destination runs past the end of the slot. They run
+# as the second update, which builds into slot A, so a write past its end
+# would land in slot B, the active slot.
+for c in copy-past-slot add-past-slot; do
+  "$PY" "$HERE/craft_patch.py" "$c" "$WORK/targetA.bin" "$WORK/bad.tmd" "$SLOT"
+  for port in ram nor; do
+    check "$c, second update ($port)" "$port" "" --expect PARAM --then "$WORK/bad.tmd" \
+      "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+  done
+done
+
+# A write block that does not divide the write buffer, or the slot address and
+# size, cannot keep the padded last block inside the slot: refused. (On the
+# RAM port --write-block only sets the block the layout reports.)
+check "write block 3 (ram)" ram "" --expect PARAM --write-block 3 \
+  "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+check "write block 8, slot of 8n+4 bytes (ram)" ram "" --expect PARAM --write-block 8 \
+  "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$((SLOT + 4))"
+
+# The slot is read back and compared with the target digest before the flip.
+for c in target-digest:INTEGRITY target-too-big:PARAM; do
+  "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+  check "${c%%:*} (ram)" ram "" --expect "${c#*:}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+done
+"$PY" "$HERE/craft_patch.py" target-digest-copyadd "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+check "target-digest, copy/add (nor)" nor "" --expect INTEGRITY \
+  "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+
+# Positional patches overwrite bytes in place, which NOR flash cannot do. A NOR
+# port builds without them, and the core refuses one before writing anything.
+check "positional patch, legacy chunks compiled out (nor)" nor "" --expect UNSUPPORTED \
+  --no-writes "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+# Compiled in, the write fails, or on lenient (SPI-NOR-like) flash it silently
+# corrupts the slot and the target digest check must catch it.
+check "positional patch, legacy chunks compiled in (nor)" norlegacy "" --expect FLASH \
+  "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+check "positional patch, legacy chunks compiled in, lenient (nor)" norlegacy "" \
+  --expect INTEGRITY --lenient "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+
+# A flash operation that fails part-way through the build.
+for op in 1 3; do
+  check "flash failure at operation $op, copy/add (nor)" nor "" --expect FLASH --fail-op "$op" \
+    "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+done
+
+echo "[restart] a build that failed part-way, then the same patch again, as after a reset"
+# Recovery needs no journal: the active slot was never written, so applying the
+# patch again rebuilds the inactive slot from the start (operation 1 is the slot
+# erase; later operations leave a partly built slot).
+for op in 1 3 6; do
+  check "restart after failure at operation $op, copy/add (nor, write block 8)" nor "$WORK/targetA.bin" \
+    --expect FLASH --retry --fail-op "$op" --write-block 8 \
+    "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+done
 
 echo
-if [ "$fail" -eq 0 ]; then echo "OK — core reconstructs target byte-exact in all cases"; else echo "FAIL"; fi
-exit $fail
+echo "$pass passed, $fail failed"
+if [ "$fail" -eq 0 ]; then echo "OK"; else echo "FAIL"; fi
+[ "$fail" -eq 0 ]
