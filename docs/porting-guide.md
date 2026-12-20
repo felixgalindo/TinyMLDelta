@@ -187,8 +187,9 @@ Zephyr application writes no `tmd_ports()` of its own.
 
 **Add the module.** List this repository in your west manifest, or pass its
 path in `ZEPHYR_EXTRA_MODULES`. Then set `CONFIG_TINYMLDELTA=y`, with
-`CONFIG_FLASH`, `CONFIG_FLASH_MAP` and a settings backend (`CONFIG_SETTINGS`
-with NVS or ZMS). `zephyr/Kconfig` has a `CONFIG_TINYMLDELTA_*` option for each
+`CONFIG_FLASH`, `CONFIG_FLASH_MAP` and `CONFIG_SETTINGS` with the NVS or ZMS
+backend (`CONFIG_SETTINGS_NVS` or `CONFIG_SETTINGS_ZMS`); the port is not
+built with another backend. `zephyr/Kconfig` has a `CONFIG_TINYMLDELTA_*` option for each
 build setting above, with the same defaults; `zephyr/CMakeLists.txt` sets the
 macros from them for the whole build, and lists the few it leaves alone.
 
@@ -203,11 +204,15 @@ macros from them for the whole build, and lists the few it leaves alone.
 `tmd_zephyr_init()` reads the write-block size from the flash driver and
 refuses slots it does not divide, or that are not page-aligned.
 
-**The slot marker.** The active slot is a settings record, `tmd/slot`. NVS
-and ZMS write a record's data first and the entry that indexes it last, and
-ignore an entry whose CRC fails, so after a power loss during the flip the
-device reads the old value or the new one, which is what the flip contract
-asks.
+**The slot marker.** The active slot is a settings record, `tmd/slot`, of one
+byte. NVS writes a record's data first and the entry that indexes it last;
+ZMS keeps a record this small inside its entry. Both ignore an entry whose
+CRC fails, so after a power loss during the flip the device reads the old
+value or the new one, which is what the flip contract asks. Without a record,
+slot 0 is active; a record that is not one byte of 0 or 1 makes
+`tmd_zephyr_init()` fail with `-EINVAL` rather than guess. If a save fails,
+the port reads the record back, so `get_active_slot()` reports what the next
+boot will read.
 
 **Applying a patch.** Once the transport has written the patch to
 `tmd_staging`, and knows its length:
@@ -217,8 +222,11 @@ asks.
 #include "tinymldelta_ports.h"
 #include "tinymldelta_zephyr.h"
 
-settings_subsys_init();
-tmd_zephyr_init();                        /* once, at boot */
+int rc = settings_subsys_init();
+if (rc == 0) rc = tmd_zephyr_init();      /* once, at boot */
+if (rc != 0) {
+  /* the slots are unusable or the slot marker unreadable: do not apply */
+}
 tmd_status_t st = tmd_zephyr_apply_staged(patch_len);
 const struct flash_area* model =
     tmd_zephyr_slot_area(tmd_ports()->get_active_slot());
@@ -233,8 +241,10 @@ second write to a byte) and to 8-byte write blocks, it runs:
 - the suite in `zephyr/tests/apply/`: apply from staging and back, with the
   marker read back through a fresh `tmd_zephyr_init()` as at the next boot; a
   wrong base and a corrupt patch refused before any write; a wrong target
-  digest not activated; an apply from memory; and the conformance program
-  through the Zephyr port;
+  digest not activated; an apply from memory; a stored slot record that is
+  not one byte of 0 or 1 failing `tmd_zephyr_init()`; the conformance
+  program through the Zephyr port, and its three reset stages with a fresh
+  `tmd_zephyr_init()` between them;
 - the `apply_staged` sample.
 
 It also builds both for the nRF52840 DK. Neither has run on a board yet.

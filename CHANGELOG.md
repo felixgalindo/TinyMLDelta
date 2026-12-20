@@ -11,9 +11,11 @@ and releases will be tagged with a stated wire-format compatibility policy
 
 - A Zephyr module (roadmap 4.1), in `zephyr/`: Kconfig options for the core's
   build settings, a port whose slots are the devicetree partitions
-  `tmd_slot_a` and `tmd_slot_b` and whose active slot is a settings record,
+  `tmd_slot_a` and `tmd_slot_b` and whose active slot is a settings record
+  (NVS or ZMS backend; an unreadable record fails `tmd_zephyr_init()`),
   and `tmd_zephyr_apply_staged()` for a patch in a `tmd_staging` partition.
-  A ztest suite, which also runs the port conformance program, and the
+  A ztest suite, which also runs the port conformance program and its reset
+  stages, and the
   `apply_staged` sample run on `native_sim` in CI's new `zephyr` job and
   build for the nRF52840 DK. They have not run on a board.
 - Peak stack per build (roadmap 3.4): `tests/size/measure_size.sh` reports the
