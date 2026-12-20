@@ -355,13 +355,17 @@ def test_old_copyadd_is_rejected(tmp_path):
 
 # --- metadata TLVs ---------------------------------------------------------- #
 
-# Each is rejected by the core with TMD_STATUS_ERR_HDR (tmd_parse_meta).
+# Each is rejected by the core with TMD_STATUS_ERR_HDR (tmd_parse_meta); the
+# OPSET_LIST cases by a core built with TMD_FEAT_OPSET_LIST, the one that
+# reads the list.
 BAD_META = [
     (b"\x01\x02\x00\x10", "wrong length"),  # REQ_ARENA_BYTES is u32, not 2 bytes
     (b"\x02\x03\x03\x00\x00", "wrong length"),  # TFLM_ABI is u16, not 3 bytes
     (b"\x02\x02\x03\x00" * 2, "repeated"),  # TFLM_ABI twice
     (b"\x02\x02\x03\x00\x05", "truncated"),  # ends inside a TLV header
     (b"\x05\x04\x01\x02", "truncated"),  # a value that runs past meta_len
+    (b"\x07\x04\x03\x00\x05\x09", "multiple of 3"),  # OPSET_LIST: 3-byte entries
+    (b"\x07\x03\x03\x00\x05" * 2, "repeated"),  # OPSET_LIST twice
 ]
 # Tags the core does not interpret are skipped, at any length, repeated or not.
 SKIPPED_META = b"\x05\x03abc" + b"\x05\x01z" + b"\x1f\x00" + b"\x80\x06vendor"

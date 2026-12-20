@@ -9,9 +9,9 @@ can be reproduced locally.
 | Path | What |
 |------|------|
 | `python/` | pytest for PatchGen: diff/RLE/chunk-splitting units, atomic write, `--slot-size`, **LZ4**, **COPY/ADD** and **ONNX** round-trips (patch, apply, compare with target) |
-| `python/test_format_copyadd.py` | The COPY/ADD format: varint encoding and malformed varints, round-trips with and without LZ4, each ADD encoding, LZ4 records within the window, the u16 record limit, size against positional chunks, and the validator and reference applier rejecting a bad CRC, header field, record or trailing bytes, and malformed metadata in either format |
+| `python/test_format_copyadd.py` | The COPY/ADD format: varint encoding and malformed varints, round-trips with and without LZ4, each ADD encoding, LZ4 records within the window, the u16 record limit, size against positional chunks, and the validator and reference applier rejecting a bad CRC, header field, record or trailing bytes, and malformed metadata, an operator list's included, in either format |
 | `python/test_metadata.py` | The TFLite metadata extractor on the committed models in `examples/posix/` (needs `tflite`) |
-| `python/test_opset_list.py` | PatchGen's `--opset-list`: the tag from given pairs and from a TFLite target (one entry per code at its newest version, codes as TFLite reads them), written with `--no-meta`, absent by default, refused for a non-TFLite target, without `tflite`, and for bad or too many pairs; `parse_metadata()`'s rule for the tag |
+| `python/test_opset_list.py` | PatchGen's `--opset-list`: the tag from given pairs and from a TFLite target (one entry per code at its newest version, codes as TFLite reads them, as the operator hash reads them too), written with `--no-meta`, absent by default, refused for a non-TFLite target, without `tflite`, and for bad or too many pairs; `parse_metadata()`'s rule for the tag |
 | `python/test_patchgen_meta.py` | PatchGen's metadata: derived from a TFLite target by default, explicit values, `--arena-factor 0`, `--no-meta`, `--auto-meta`, a non-TFLite target, no `tflite` package, an unreadable model |
 | `python/applier.py` | Pure-Python reference applier used as the oracle: COPY/ADD (with the whole-patch CRC) and positional chunks (RAW, RLE, LZ4), with metadata, base and target digest checks; rejects old COPY/ADD, as the core does |
 | `c/unit_tests.c` | Per-function C unit tests; reaches the core's `static` helpers by including the core source: range check, flash and memory CRC, the COPY/ADD block writer and its RLE fill, record varints, RLE length and streaming decode, LZ4 block decode, the metadata parser, required tags in every combination, guardrails, the operator list (its form, a subset, an operator or version the firmware lacks, no list, no port hook, a failed read, in pieces of 1), signature hook, the patch reader (short reads, failed reads, reads stopping at a region's end) |
@@ -48,7 +48,7 @@ exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
 POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
-Current counts: 237 pytest, 120 C unit checks, 238 C integration cases, 32 fault
+Current counts: 243 pytest, 120 C unit checks, 238 C integration cases, 32 fault
 checks (20,882 corrupt patches and 160 power-loss cases), 56 fuzz seeds replayed,
 19 conformance cases, 3 example self-tests. Counted with the `lz4` and `tflite` packages and
 `arm-none-eabi-gcc` installed; without the compiler the 16 budget tests, the

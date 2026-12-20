@@ -147,12 +147,16 @@ def apply_patch(base: bytes, patch: bytes, lz4_window: int = 4096) -> bytes:
 
 # Value length of each metadata tag the core interprets.
 _META_LEN = {1: 4, 2: 2, 3: 4, 4: 4}
+_OPSET_LIST = 7
 
 
 def _check_meta(meta: bytes) -> None:
     """Reject a metadata block the core rejects (tmd_parse_meta): it must be
     whole [tag][len][value] entries, and a standard tag (1-4) has its exact
-    length and appears at most once. Other tags are skipped."""
+    length and appears at most once. OPSET_LIST (7) is a whole number of
+    3-byte entries and appears at most once, as a core built with
+    TMD_FEAT_OPSET_LIST requires (one without it skips the tag). Other tags
+    are skipped."""
     seen = set()
     i = 0
     while i < len(meta):
@@ -163,9 +167,11 @@ def _check_meta(meta: bytes) -> None:
         if ln > len(meta) - i:
             raise ValueError(f"metadata truncated: TLV tag {tag} runs past meta_len")
         i += ln
-        if tag not in _META_LEN:
+        if tag == _OPSET_LIST and ln % 3:
+            raise ValueError(f"metadata TLV tag {tag} is not a multiple of 3 bytes ({ln})")
+        if tag not in _META_LEN and tag != _OPSET_LIST:
             continue
-        if ln != _META_LEN[tag]:
+        if tag in _META_LEN and ln != _META_LEN[tag]:
             raise ValueError(f"metadata TLV tag {tag} has the wrong length ({ln})")
         if tag in seen:
             raise ValueError(f"metadata TLV tag {tag} repeated")
