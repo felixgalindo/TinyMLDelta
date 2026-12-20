@@ -5,7 +5,7 @@
 from __future__ import annotations
 import struct
 import zlib
-from typing import Tuple, Optional, List
+from typing import Dict, Tuple, Optional, List
 
 _TFLITE_OK = False
 try:
@@ -135,6 +135,26 @@ def _collect_model_info(
         req_arena = int(total * float(arena_factor))
 
     return abi & 0xFFFF, opset_hash & 0xFFFFFFFF, io_hash & 0xFFFFFFFF, req_arena
+
+
+def opset_list_from_tflite(path: str) -> List[Tuple[int, int]]:
+    """(builtin code, version) of each operator a .tflite file uses.
+
+    One entry per code, at the newest version the model lists it with, in
+    increasing code order. Codes are read as TFLite reads them: the tflite
+    package's BuiltinCode() falls back to the deprecated field that older
+    converters set. Raises RuntimeError when the tflite package is missing.
+    """
+    if not _TFLITE_OK:
+        raise RuntimeError("TFLite schema not available. Install: pip install tflite")
+    with open(path, "rb") as f:
+        model = _get_root_as_model(f.read())
+    newest: Dict[int, int] = {}
+    for i in range(model.OperatorCodesLength()):
+        op_code = model.OperatorCodes(i)
+        code = int(op_code.BuiltinCode())
+        newest[code] = max(int(op_code.Version()), newest.get(code, 0))
+    return sorted(newest.items())
 
 
 def compute_from_tflite(

@@ -52,6 +52,10 @@ Explicit values (take precedence over derived ones, also with --no-meta):
     --tflm-abi VERSION
     --opset-hash 0x1234abcd
     --io-hash 0xdeadbeef
+
+Operator list (written only when asked, also with --no-meta):
+    --opset-list           the target's operators and versions, from TFLite
+    --opset-list 3:5,9:12  these builtin codes and versions
 """
 
 import argparse
@@ -59,14 +63,19 @@ import os
 import struct
 import sys
 import zlib
-from typing import AbstractSet, Any, Callable, Dict, List, Optional, Tuple
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 # The TFLite metadata extractor sits beside this file. Without it, or without
 # the tflite package it needs, PatchGen writes no derived metadata and says so.
 try:
-    from tinymldelta_meta_compute import compute_from_tflite, tflite_available
+    from tinymldelta_meta_compute import (
+        compute_from_tflite,
+        opset_list_from_tflite,
+        tflite_available,
+    )
 except ImportError:  # pragma: no cover - only when the file is copied alone
     compute_from_tflite = None  # type: ignore[assignment]
+    opset_list_from_tflite = None  # type: ignore[assignment]
 
     def tflite_available() -> bool:
         return False
@@ -127,6 +136,10 @@ TMD_META_REQ_ARENA_BYTES = 0x01
 TMD_META_TFLM_ABI = 0x02
 TMD_META_OPSET_HASH = 0x03
 TMD_META_IO_HASH = 0x04
+TMD_META_OPSET_LIST = 0x07
+
+#: Entries of OPSET_LIST that fit one TLV: 255 value bytes, 3 bytes each.
+OPSET_LIST_MAX = 85
 
 
 # --------------------------------------------------------------------------- #
@@ -559,8 +572,57 @@ def derive_metadata(
     return {"req_arena": arena, "tflm_abi": abi, "opset_hash": opset, "io_hash": io_hash}
 
 
+def derive_opset_list(target_path: str, target: bytes) -> List[Tuple[int, int]]:
+    """The (builtin code, version) list for OPSET_LIST, from a TFLite target.
+
+    Raises MetadataUnavailable when the target is not a TFLite model or the
+    tflite package is missing.
+    """
+    if not is_tflite(target):
+        raise MetadataUnavailable("the target is not a TFLite model")
+    if opset_list_from_tflite is None or not tflite_available():
+        raise MetadataUnavailable("the tflite package is not installed: pip install tflite")
+    ops: List[Tuple[int, int]] = opset_list_from_tflite(target_path)
+    return ops
+
+
+def parse_opset_list(text: str) -> List[Tuple[int, int]]:
+    """Comma-separated CODE:VERSION pairs (decimal, or 0x hex) as (code,
+    version) in increasing code order. Raises ValueError on a malformed pair,
+    a code twice, or a value outside the wire field."""
+    out: Dict[int, int] = {}
+    for item in text.split(","):
+        parts = item.split(":")
+        try:
+            if len(parts) != 2:
+                raise ValueError
+            code, version = int(parts[0], 0), int(parts[1], 0)
+        except ValueError:
+            raise ValueError(f"'{item}' is not CODE:VERSION") from None
+        if code in out:
+            raise ValueError(f"operator {code} twice")
+        out[code] = version
+    return sorted(out.items())
+
+
+def encode_opset_list(ops: Sequence[Tuple[int, int]]) -> bytes:
+    """The OPSET_LIST TLV: one [code u16][version u8] entry per operator, in
+    increasing code order. Raises ValueError when a value does not fit its
+    field or the list does not fit one TLV."""
+    if len(ops) > OPSET_LIST_MAX:
+        raise ValueError(f"at most {OPSET_LIST_MAX} operators fit one tag ({len(ops)} given)")
+    value = bytearray()
+    for code, version in sorted(ops):
+        if not 0 <= code <= 0xFFFF:
+            raise ValueError(f"builtin code {code} is outside 0 to 65535")
+        if not 0 <= version <= 0xFF:
+            raise ValueError(f"version {version} of operator {code} is outside 0 to 255")
+        value += struct.pack("<HB", code, version)
+    return tlv(TMD_META_OPSET_LIST, bytes(value))
+
+
 def describe_metadata(
-    values: Dict[str, Optional[int]],
+    values: Dict[str, Any],
     explicit: AbstractSet[str],
     derived: Dict[str, int],
     why_none: str,
@@ -581,6 +643,10 @@ def describe_metadata(
         else:
             source = "from the model"
         lines.append(f"  {label:<15} = {shown:<10}  {source}")
+    ops = values.get("opset_list")
+    if ops is not None:
+        source = "given" if "opset_list" in explicit else "from the model"
+        lines.append(f"  {'OPSET_LIST':<15} = {len(ops)} operators  {source}")
     if not lines:
         return f"Metadata: none ({why_none})"
     size = len(encode_metadata(**values))
@@ -604,7 +670,8 @@ def parse_metadata(meta: bytes) -> Dict[int, bytes]:
 
     Applies the device core's rules (docs/wire-format.md): the block is a whole
     number of [tag][len][value] entries, and each standard tag (1-4) has its
-    exact length and appears at most once. Other tags are skipped. Raises
+    exact length and appears at most once; OPSET_LIST (7) is a whole number
+    of 3-byte entries, at most once. Other tags are skipped. Raises
     ValueError where the core would reject the patch.
     """
     out: Dict[int, bytes] = {}
@@ -618,6 +685,13 @@ def parse_metadata(meta: bytes) -> Dict[int, bytes]:
             raise ValueError(f"metadata truncated: TLV tag {tag} runs past meta_len")
         value = meta[i : i + ln]
         i += ln
+        if tag == TMD_META_OPSET_LIST:
+            if ln % 3:
+                raise ValueError(f"metadata TLV tag {tag} is not a multiple of 3 bytes ({ln})")
+            if tag in out:
+                raise ValueError(f"metadata TLV tag {tag} repeated")
+            out[tag] = value
+            continue
         want = META_VALUE_LEN.get(tag)
         if want is None:
             continue
@@ -634,10 +708,12 @@ def encode_metadata(
     tflm_abi: Optional[int] = None,
     opset_hash: Optional[int] = None,
     io_hash: Optional[int] = None,
+    opset_list: Optional[Sequence[Tuple[int, int]]] = None,
 ) -> bytes:
     """The metadata TLVs for these values; None leaves a TLV out, and 0 is
     written like any other value. Raises ValueError for a value that does not
-    fit its field, rather than truncate it."""
+    fit its field, rather than truncate it, and for a list encode_opset_list()
+    refuses."""
     values = {
         "req_arena": req_arena,
         "tflm_abi": tflm_abi,
@@ -653,6 +729,8 @@ def encode_metadata(
         if not 0 <= v < 1 << (8 * width):
             raise ValueError(f"{label} {v} does not fit in {8 * width} bits")
         meta += tlv(tag, int(v).to_bytes(width, "little"))
+    if opset_list is not None:
+        meta += encode_opset_list(opset_list)
     return bytes(meta)
 
 
@@ -997,6 +1075,17 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="I/O shape/type hash (u32)",
     )
+    ap.add_argument(
+        "--opset-list",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="CODE:VERSION,...",
+        help="write the OPSET_LIST tag: the operators the target uses, with their "
+        "versions, read from a TFLite target, or the given builtin codes and "
+        "versions. A device built with TMD_FEAT_OPSET_LIST asks its port about "
+        "each before writing. Written with --no-meta too",
+    )
     return ap
 
 
@@ -1059,9 +1148,19 @@ def main(argv: Optional[List[str]] = None) -> None:
         "io_hash": args.io_hash,
     }
     # A derived 0 means the model did not give a value; an explicit 0 is written.
-    values = {k: v if v is not None else (derived.get(k) or None) for k, v in given.items()}
+    values: Dict[str, Any] = {
+        k: v if v is not None else (derived.get(k) or None) for k, v in given.items()
+    }
     explicit = {k for k, v in given.items() if v is not None}
-    meta = encode_metadata(**values)
+    try:
+        if args.opset_list:
+            values["opset_list"] = parse_opset_list(args.opset_list)
+            explicit.add("opset_list")
+        elif args.opset_list is not None:
+            values["opset_list"] = derive_opset_list(args.target, target)
+        meta = encode_metadata(**values)  # only the list's checks raise these
+    except (ValueError, MetadataUnavailable) as e:
+        sys.exit(f"tinymldelta_patchgen: error: --opset-list: {e}")
 
     # 3) The COPY/ADD format: COPY/ADD records, compressed ADD payloads.
     if args.format == "copyadd":
