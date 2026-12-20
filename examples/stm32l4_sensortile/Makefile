@@ -73,7 +73,6 @@ SEMIHOSTING ?= 0
 DEFS  := -DSTM32L476xx -DUSE_HAL_DRIVER \
          -DBOARD_SEMIHOSTING=$(SEMIHOSTING) \
          -DTMD_FEAT_LOG=1 \
-         -DTMD_FEAT_JOURNAL=1 \
          -DTMD_FEAT_VERIFY_BASE=1
 
 # -ffreestanding: no libc is linked in; board.c supplies mem*/strlen itself.

@@ -1,2 +1,5 @@
-# CLI + model generation dependencies 
+# CLI + model generation dependencies
+# tflite: PatchGen derives the guardrail metadata from a TFLite target with it
+tflite
+# tensorflow: only for examples/modelgen/make_models.py
 tensorflow

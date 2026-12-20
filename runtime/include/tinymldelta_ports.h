@@ -13,7 +13,6 @@
  *   - Flash read/erase/write primitives
  *   - Integrity functions (CRC32, SHA-256, CMAC) depending on config
  *   - A/B slot selection (active/inactive)
- *   - Crash-safe journal access
  *   - Optional logging
  *
  * This design keeps the TinyMLDelta core 100% platform-agnostic.
@@ -41,7 +40,7 @@ extern "C" {
  *
  * During patching:
  *    active   = currently used model
- *    inactive = copy of active, then patched into new version
+ *    inactive = where the update builds the new model
  *
  * addr: byte offset into flash
  * size: length of slot in bytes (must match between A/B)
@@ -57,35 +56,34 @@ typedef struct {
  * Platforms define:
  *   - slotA: location + size
  *   - slotB: location + size
- *   - meta_addr/meta_size: region reserved for journaling or metadata pages
+ *   - meta_addr/meta_size: a reserved region; the core does not use it
+ *   - write_block: the flash's write-block size
  *
- * The core uses these values to copy slots atomically and safely.
+ * The core uses these values to find, erase and write the slots.
  */
 typedef struct {
   tmd_slot_t slotA;     /**< Primary model slot */
   tmd_slot_t slotB;     /**< Secondary model slot */
-  uint32_t   meta_addr; /**< Flash region used for journaling */
-  uint32_t   meta_size; /**< Journal size in bytes */
+  uint32_t meta_addr; /**< Reserved; not used by the core */
+  uint32_t meta_size; /**< Reserved; not used by the core */
+  uint32_t write_block; /**< Smallest unit the flash programs, in bytes: 1 for
+                             byte-writable storage, 4 on nRF52, 8 on STM32L4.
+                             0 means 1. It must divide TMD_SCRATCH_SZ and both
+                             slots' address and size; COPY/ADD builds then
+                             write only whole, aligned blocks. */
 } tmd_layout_t;
 
 /* --------------------------------------------------------------------------
- * Journal structure
+ * Journal structure (reserved)
  * --------------------------------------------------------------------------
- * The journal stores progress during patching so updates are crash-resistant.
- *
- * Fields:
- *   magic          - Identifies journal validity ('TMDP')
- *   patch_id       - Optional: ID of patch being applied
- *   next_chunk_idx - Which diff chunk still needs to be applied
- *   target_slot    - Which slot is being written (0 or 1)
- *
- * After a reboot mid-update, the core resumes from next_chunk_idx.
+ * Used only by the journal_* hooks below, which the core does not call. They
+ * are kept for resuming an apply from staged storage (roadmap 4.2).
  */
 typedef struct {
-  uint32_t magic;          /**< Must match TMD_JOURNAL_MAGIC */
+  uint32_t magic;          /**< Identifies a valid journal */
   uint32_t patch_id;       /**< Optional patch identifier */
   uint32_t next_chunk_idx; /**< Next unapplied chunk index */
-  uint8_t  target_slot;    /**< Destination slot (0=A, 1=B) */
+  uint8_t target_slot;    /**< Destination slot (0=A, 1=B) */
 } tmd_journal_t;
 
 /* --------------------------------------------------------------------------
@@ -95,10 +93,19 @@ typedef struct {
  *
  * The TinyMLDelta core ONLY communicates through these pointers.
  *
- * All functions must obey flash constraints:
- *   - erase must align to sector boundaries (platform-specific)
- *   - write must respect write-granularity (platform-specific)
- *   - read must behave like raw flash reads
+ * What the core asks of the flash functions:
+ *   - erase: the core erases a whole slot (slot address and size), so slots
+ *     must be sector-aligned.
+ *   - write, COPY/ADD patches: after erasing the inactive slot the core writes
+ *     it from the start in increasing address order, in whole, aligned write
+ *     blocks (tmd_layout_t.write_block), each block once. This is safe on NOR
+ *     flash; the port needs no page cache.
+ *   - write, positional chunk patches: the core copies the active slot and then
+ *     writes chunks over bytes it already wrote, at any offset and length. That
+ *     needs storage that can rewrite bytes in place (RAM, a file, or a port
+ *     with a page cache). On NOR flash the result fails the target digest check
+ *     and is not activated.
+ *   - read: plain reads at any offset and length.
  */
 typedef struct {
   /* -------------------- Flash primitives -------------------- */
@@ -106,7 +113,7 @@ typedef struct {
       /**< Erase len bytes starting at addr. Fills region with 0xFF. */
 
   bool (*flash_write)(uint32_t addr, const void* src, uint32_t len);
-      /**< Write len bytes at addr. Must support partial-page writes if MCU allows. */
+      /**< Write len bytes at addr; see the write rules above. */
 
   bool (*flash_read)(uint32_t addr, void* dst, uint32_t len);
       /**< Read len bytes from addr into dst. */
@@ -145,18 +152,36 @@ typedef struct {
       /**< Return current active model slot: 0 = A, 1 = B. */
 
   bool (*set_active_slot)(uint8_t idx);
-      /**< Atomically commit slot A/B selection. Called AFTER a successful patch. */
+      /**< Make slot idx the active one. The core calls it once per apply, after
+           the inactive slot is built and has passed the target digest check
+           (which TMD_NO_CHECK builds and patches with no digest, algo 0,
+           skip), so at that moment both slots hold a complete model. The
+           core reads the slot back through flash_read() for that check, so a
+           port that caches writes must make reads see flash. The core never
+           writes the active slot.
+           The flip contract:
+             - A true return means the new value is stored durably.
+             - If power fails during the call, get_active_slot() must still
+               work at the next boot and return 0 or 1, without faulting.
+               Either answer is safe, because both slots are complete.
+             - On flash with ECC, a half-programmed word can raise an ECC
+               error when it is read; get_active_slot() must avoid or catch
+               that rather than fault.
+           On a false return the core reports TMD_STATUS_ERR_FLASH; the
+           application should then ask get_active_slot() which slot is active
+           rather than assume the old one.
+           Examples: rename a fully written temporary file over the marker
+           (POSIX); write a sequence-numbered record to one of two marker
+           sectors and pick the valid one with the higher number at boot; or
+           let the bootloader's own swap or confirm mechanism do it. */
 
-  /* -------------------- Crash-safe journal -------------------- */
+  /* -------------------- Journal (reserved) -------------------- */
 #if TMD_FEAT_JOURNAL
   bool (*journal_read)(tmd_journal_t* out);
-      /**< Load journal state from flash (may be all zero if no journal). */
-
   bool (*journal_write)(const tmd_journal_t* in);
-      /**< Store updated journal state during patch application. */
-
   bool (*journal_clear)(void);
-      /**< Clear journal after a successful update. */
+      /**< Not called by the core; reserved for resuming a staged apply
+           (roadmap 4.2). TMD_FEAT_JOURNAL defaults to 0. */
 #endif
 
   /* -------------------- Optional logging -------------------- */
@@ -176,9 +201,10 @@ typedef struct {
 const tmd_ports_t* tmd_ports(void);
 
 /* --------------------------------------------------------------------------
- * Returns flash layout containing slot addresses and journal location.
+ * Returns the flash layout: slot addresses and sizes, and the write-block size.
  *
- * Defined per platform so the core knows where slotA, slotB, and meta regions live.
+ * Defined per platform so the core knows where the slots live and how the
+ * flash is written.
  * -------------------------------------------------------------------------- */
 const tmd_layout_t* tmd_layout(void);
 

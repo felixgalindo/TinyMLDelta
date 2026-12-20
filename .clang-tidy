@@ -1,0 +1,12 @@
+# Static analysis for the core (runtime/). Run through tests/lint/run_lint.sh.
+#
+# bugprone-easily-swappable-parameters is disabled: it is a naming heuristic
+# that flags almost every multi-argument C function, not a defect check.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  -bugprone-easily-swappable-parameters
+WarningsAsErrors: '*'
+HeaderFilterRegex: 'runtime/include/.*'

@@ -46,7 +46,7 @@ import zlib
 SLOT_A_ADDR   = 0x08060000
 SLOT_B_ADDR   = 0x08068000
 SLOT_BYTES    = 32 * 1024
-JOURNAL_ADDR  = 0x08070000
+META_ADDR     = 0x08070000          # reserved, not used by the core
 MARKER_ADDR   = 0x08070800
 STAGING_ADDR  = 0x08078000
 STAGING_BYTES = 32 * 1024
@@ -156,8 +156,8 @@ def cmd_provision(args):
     write_blob(SLOT_A_ADDR, padded, "slot A")
     write_blob(SLOT_B_ADDR, padded, "slot B")
 
-    # Erased journal = no update in flight. Erased marker = slot A active.
-    write_blob(JOURNAL_ADDR, b"\xFF" * PAGE, "journal (cleared)")
+    # Erased marker = slot A active. The reserved page is cleared too.
+    write_blob(META_ADDR,    b"\xFF" * PAGE, "reserved (cleared)")
     write_blob(MARKER_ADDR,  b"\xFF" * PAGE, "marker  (-> slot A)")
     write_blob(STAGING_ADDR, b"\xFF" * PAGE, "staging (cleared)")
 
@@ -325,17 +325,34 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("provision"); p.add_argument("model");  p.set_defaults(fn=cmd_provision)
-    p = sub.add_parser("stage");     p.add_argument("patch");  p.set_defaults(fn=cmd_stage)
-    p = sub.add_parser("readslot");  p.add_argument("slot", choices=list("ABab")); p.add_argument("out"); p.set_defaults(fn=cmd_readslot)
-    p = sub.add_parser("verify");    p.add_argument("expect"); p.set_defaults(fn=cmd_verify)
-    p = sub.add_parser("status");    p.set_defaults(fn=cmd_status)
+    p = sub.add_parser("provision")
+    p.add_argument("model")
+    p.set_defaults(fn=cmd_provision)
+
+    p = sub.add_parser("stage")
+    p.add_argument("patch")
+    p.set_defaults(fn=cmd_stage)
+
+    p = sub.add_parser("readslot")
+    p.add_argument("slot", choices=list("ABab"))
+    p.add_argument("out")
+    p.set_defaults(fn=cmd_readslot)
+
+    p = sub.add_parser("verify")
+    p.add_argument("expect")
+    p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("status")
+    p.set_defaults(fn=cmd_status)
+
     p = sub.add_parser("run")
     p.add_argument("patch")
     p.add_argument("--expect", help="target .tflite to verify against afterwards")
     p.add_argument("--wait", type=int, default=60, help="seconds to wait for completion")
     p.set_defaults(fn=cmd_run)
-    p = sub.add_parser("reset");     p.set_defaults(fn=cmd_reset)
+
+    p = sub.add_parser("reset")
+    p.set_defaults(fn=cmd_reset)
 
     args = ap.parse_args()
     sys.exit(args.fn(args) or 0)
