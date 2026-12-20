@@ -22,7 +22,6 @@ Usage:
 """
 
 import argparse
-import os
 import struct
 
 # Keep this header layout in sync with cli/tinymldelta_patchgen.py and

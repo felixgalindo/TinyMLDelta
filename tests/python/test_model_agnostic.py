@@ -5,6 +5,7 @@ TFLite FlatBuffers. Here we build a real ONNX model (protobuf, a structurally ve
 different container), apply a weight update, and verify the patch reconstructs the
 target ONNX bytes exactly. Skipped if `onnx` is not installed.
 """
+
 import numpy as np
 import pytest
 
@@ -29,7 +30,8 @@ def _build_onnx_mlp(seed: int):
         helper.make_node("Gemm", ["h1", "W2", "b2"], ["Y"]),
     ]
     graph = helper.make_graph(
-        nodes, "mlp",
+        nodes,
+        "mlp",
         [helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 16])],
         [helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, 4])],
         inits,
@@ -41,7 +43,7 @@ def _perturb_weight(model, name: str):
     for init in model.graph.initializer:
         if init.name == name:
             arr = numpy_helper.to_array(init).copy()
-            arr.flat[0] += 0.5                      # change one weight
+            arr.flat[0] += 0.5  # change one weight
             init.CopyFrom(numpy_helper.from_array(arr, name))
             return
     raise AssertionError(f"initializer {name} not found")
@@ -54,11 +56,11 @@ def test_onnx_weight_update_roundtrip(make_patch):
     target = model.SerializeToString()
 
     assert base != target
-    assert len(base) == len(target)                 # same-size weight edit
+    assert len(base) == len(target)  # same-size weight edit
 
     patch = make_patch(base, target)
-    assert apply_patch(base, patch) == target       # byte-exact on ONNX/protobuf
-    assert len(patch) < len(target)                 # delta smaller than the model
+    assert apply_patch(base, patch) == target  # byte-exact on ONNX/protobuf
+    assert len(patch) < len(target)  # delta smaller than the model
 
 
 def test_onnx_growth_roundtrip(make_patch):
