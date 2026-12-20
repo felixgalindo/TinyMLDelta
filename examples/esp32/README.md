@@ -66,8 +66,9 @@ Set the partition table in `menuconfig` → *Partition Table* → *Custom* →
 
 Enable via build flags (e.g. in `CMakeLists.txt` `target_compile_definitions`):
 
-- `TMD_FEAT_COPYADD=1` and `TMD_FEAT_LEGACY_CHUNKS=0` — recommended. SPI flash
-  can't rewrite bytes in place, which positional patches need, so build for
+- `TMD_FEAT_COPYADD=1` and `TMD_FEAT_LEGACY_CHUNKS=0` — required on SPI flash.
+  SPI flash can't rewrite bytes in place, which positional patches need (in the
+  default build such a patch fails the target digest check), so build for
   COPY/ADD patches only and make them with `tinymldelta_patchgen.py --copy-add`.
   A positional patch is then rejected before anything is written.
 - `TMD_FEAT_VERIFY_SIG=1` — require patch authenticity; provide a `verify_patch`

@@ -99,7 +99,7 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
   built with erase-first, whole-block writes, so they work on NOR flash. A NOR-flash
   device builds with `TMD_FEAT_LEGACY_CHUNKS=0`, which compiles the positional path
   out and rejects positional patches before writing anything (1,152 B of code on
-  Cortex-M4). PatchGen's default stays positional until ADD payloads can be
+  Cortex-M4, from `tests/size/measure_size.sh`). PatchGen's default stays positional until ADD payloads can be
   compressed, because raw ADD payloads make compressible updates larger.
 - Base-slot digest verification (`TMD_FEAT_VERIFY_BASE`, default on)
 - Target digest check of the built slot before the flip

@@ -32,7 +32,7 @@ and releases will be tagged with a stated wire-format compatibility policy
   positional patches with `TMD_STATUS_ERR_UNSUPPORTED` before writing anything,
   and leaves out the positional path and the RLE and LZ4 decoders. NOR-flash
   ports should build with `TMD_FEAT_COPYADD=1 TMD_FEAT_LEGACY_CHUNKS=0`
-  (1,152 B of code on Cortex-M4, no `.bss`). A build with neither apply path
+  (1,152 B of code on Cortex-M4, no `.bss`, from `tests/size/measure_size.sh`). A build with neither apply path
   is an `#error`.
 - PatchGen re-parses a COPY/ADD patch before writing it out
   (`validate_copyadd_file`), as it did for positional patches.
