@@ -57,6 +57,25 @@ build nocheck -DTMD_USE_CRC32=0 -DTMD_NO_CHECK=1
 
 pass=0
 fail=0
+
+echo "[build] integrity options the core does not implement do not compile"
+# A build with one of them would check nothing: no SHA-256 or AES-CMAC code
+# exists, and the whole-patch CRC needs CRC32.
+for opt in TMD_USE_SHA256 TMD_USE_CMAC_CRC; do
+  # shellcheck disable=SC2086
+  if $CC $CFLAGS $TMD_STD_CFLAGS $FEATS -DTMD_USE_CRC32=0 "-D$opt=1" $INC \
+    -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/refused.o" 2>"$WORK/refused.log"; then
+    echo "  [FAIL] $opt compiled"
+    fail=$((fail + 1))
+  elif ! grep -q "not implemented" "$WORK/refused.log"; then
+    echo "  [FAIL] $opt failed to compile for another reason:"
+    sed 's/^/         /' "$WORK/refused.log" | head -n 5
+    fail=$((fail + 1))
+  else
+    echo "  [PASS] $opt is refused"
+    pass=$((pass + 1))
+  fi
+done
 # check <label> <binary> <expected-output-or-empty> <harness args...>
 # Runs the harness (which checks the status and the slot invariants itself) and,
 # for a successful apply, compares its output with the expected target. The
