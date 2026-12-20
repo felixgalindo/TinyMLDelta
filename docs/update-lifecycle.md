@@ -58,7 +58,7 @@ typedef struct {
   uint8_t active;       /* 0 = slot A, 1 = slot B */
   uint8_t boots_left;   /* in TRIAL */
   uint32_t version[2];  /* each slot's model version, 0 when unknown */
-  uint32_t min_version; /* the lowest version an apply accepts */
+  uint32_t min_version; /* the confirmed model's; an apply needs a greater one */
 } tmd_lifecycle_t;
 
 tmd_status_t tmd_boot(void);    /* once per boot, before the model is loaded */
@@ -67,25 +67,39 @@ tmd_status_t tmd_revert(void);  /* TRIAL -> CONFIRMED, on the other slot */
 tmd_status_t tmd_get_state(tmd_lifecycle_t* out);
 ```
 
+A new status, `TMD_STATUS_ERR_STATE`, means the call does not fit the state:
+an apply during TRIAL, `tmd_confirm()` or `tmd_revert()` while CONFIRMED, any
+call before `tmd_boot()`, and every call while the record cannot be read (see
+Port). It changes nothing.
+
 ## Port
 
 With `TMD_FEAT_LIFECYCLE=1`, the slot marker becomes a small record that the
 port stores whole:
 
 ```c
-bool (*record_read)(void* buf, uint32_t len);        /* false: none stored */
+/* TMD_RECORD_OK: buf holds the record; TMD_RECORD_NONE: nothing has been
+ * stored (a factory device); TMD_RECORD_ERROR: it could not be read. */
+tmd_record_t (*record_read)(void* buf, uint32_t len);
 bool (*record_write)(const void* buf, uint32_t len);
 ```
 
 - **Atomic:** `record_write()` follows today's flip contract. After a power loss
-  the next boot reads the old record or the new one.
+  the next `record_read()` returns the old record or the new one, whole:
+  never a mix of the two, and never NONE once a record has been written.
 - **One write per flip:** the record holds the active slot, so these ports do
   not implement `get_active_slot()` or `set_active_slot()`. Keeping the marker
   next to the record would mean two writes per flip, and those cannot be
   atomic together.
 - **Format:** the core adds a format byte and a CRC-32 to the record.
-- **No record:** a factory device, where `record_read()` returns false, is
+- **No record:** a factory device, where `record_read()` returns NONE, is
   CONFIRMED on slot 0 with every version 0.
+- **Fails closed:** a read error, or a record whose format byte or CRC is
+  wrong, is not "no record", which would reset `min_version` and the active
+  slot. `tmd_boot()` returns `TMD_STATUS_ERR_FLASH` or
+  `TMD_STATUS_ERR_INTEGRITY`, and every later call `TMD_STATUS_ERR_STATE`,
+  until a record is written again outside the core, by provisioning. The core does not pick a slot;
+  the application decides what to run.
 - **Migration:** a port moving a device in the field to a lifecycle build makes
   `record_read()` answer from its old marker until the first write.
 
@@ -97,7 +111,9 @@ bool (*record_write)(const void* buf, uint32_t len);
 - **What the record keeps:** each slot's version.
 - **The rule:** with `TMD_FEAT_ANTI_ROLLBACK=1`, which needs the lifecycle, the
   core refuses a patch before any flash write when it has no version tag or
-  when its version is not greater than `min_version`.
+  when its version is not greater than `min_version`. Greater, not greater or
+  equal: `min_version` is the version of the confirmed model, so an equal
+  version is not an update.
 - **When `min_version` rises:** only on `tmd_confirm()`. A failed trial can
   therefore always go back.
 - **What it protects against:** without signed patches (roadmap 4.7),
@@ -114,13 +130,32 @@ above:
 - **During an apply:** CONFIRMED on the old model, as today; the next apply
   rebuilds the inactive slot.
 - **During `tmd_boot()`:** at most one extra trial boot.
-- **During `tmd_confirm()`:** still TRIAL, so the next boot counts down, and
-  the application confirms again.
+- **During `tmd_confirm()`:** still TRIAL. If boots are left, the next boot
+  counts one down and the application confirms again. If none are, the next
+  boot reverts to the confirmed model, which is safe but drops the update
+  until it is applied again. With `TMD_TRIAL_BOOTS=1` none are left by then:
+  the first boot on the new model used the only one.
 - **During `tmd_revert()`:** TRIAL or CONFIRMED, both on a complete model.
 
 Tests: the fault simulator (`tests/c/run_fault_tests.sh`) cuts power at each
 write of each transition on the NOR port. After each cut, a simulated reboot
 must find one of the two states.
+
+## Base-anchored mode
+
+The rules above assume that the inactive slot holds the last confirmed model,
+the one to go back to. Base-anchored mode (roadmap 4.6) keeps an immutable
+base in one slot instead, and builds every variant in the other, so the
+fallback is always the base:
+
+- `tmd_confirm()` raises `min_version` but does not make the variant a
+  fallback; `tmd_revert()` and a boot count that runs out go back to the base.
+- An apply during TRIAL may build over the trial variant, since the base is
+  untouched, so the refusal in the table does not apply.
+- The record needs one more field: which slot holds the base.
+
+This note does not design that mode. The record's format byte leaves room for
+it, so it should not need a second port interface.
 
 ## Also in the change
 
@@ -143,5 +178,8 @@ must find one of the two states.
 4. **The record replacing `get_active_slot()` and `set_active_slot()`** when
    the feature is on. The alternative is two separate writes, which cannot be
    atomic together.
-5. **Versions as plain u32 counters**, compared with "greater than", not
-   semantic versions.
+5. **Versions as plain u32 counters.** The proposal is the u32 tag above,
+   compared with "greater than". Semantic versions would need a comparison
+   rule in the core and a wider tag.
+6. **Base-anchored mode.** The proposal is to add it later as a record field
+   and a rule change, as sketched above, not to design it now.

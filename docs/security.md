@@ -66,7 +66,7 @@ attacker-controlled inference. Production needs the patch to be:
 | Hash | **SHA-256** over header+meta+body |
 | Signed envelope | **COSE_Sign1** (RFC 9052) |
 | Update manifest | **SUIT** (RFC 9019) — signed manifest: digest, version, dependencies, install steps. Pairs with MCUboot. |
-| Anti-rollback | monotonic version/sequence number ≥ stored min-version (OTP/secure storage) |
+| Anti-rollback | monotonic version/sequence number compared with a stored minimum (OTP/secure storage); TinyMLDelta's proposed rule is "greater than the confirmed version" ([update-lifecycle.md](update-lifecycle.md)) |
 | Key storage | device **public** key (or its hash) in OTP/fuses or a secure element (ATECC608, SE050) / TrustZone, rooted in secure boot |
 | Confidentiality | **AES-GCM** payload encryption (COSE_Encrypt), per-device key |
 
