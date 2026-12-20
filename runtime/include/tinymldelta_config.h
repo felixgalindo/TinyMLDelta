@@ -32,10 +32,12 @@
  * Options:
  *   TMD_NO_CHECK      — no integrity protection (testing only)
  *   TMD_USE_CRC32     — 32-bit integrity for chunks + header digests
- *   TMD_USE_CMAC_CRC  — AES-CMAC + CRC32 combo (future secure mode)
- *   TMD_USE_SHA256    — SHA-256 digest for stronger validation
+ *   TMD_USE_CMAC_CRC  — AES-CMAC + CRC32 combo (reserved: not implemented)
+ *   TMD_USE_SHA256    — SHA-256 digest (reserved: not implemented)
  *
- * Exactly *one* of these must be enabled.
+ * Exactly *one* of these must be enabled. The two reserved options are an
+ * #error until the core implements them: a build with one would check
+ * nothing, since the whole-patch CRC and the digests need CRC32.
  */
 #ifndef TMD_NO_CHECK
 #define TMD_NO_CHECK 0
@@ -53,6 +55,9 @@
 #if (TMD_NO_CHECK + TMD_USE_CRC32 + TMD_USE_CMAC_CRC + TMD_USE_SHA256) != 1
 #error \
     "Pick exactly ONE of: TMD_NO_CHECK, TMD_USE_CRC32, TMD_USE_CMAC_CRC, TMD_USE_SHA256"
+#endif
+#if TMD_USE_SHA256 || TMD_USE_CMAC_CRC
+#error "TMD_USE_SHA256 and TMD_USE_CMAC_CRC are not implemented yet: use TMD_USE_CRC32"
 #endif
 
 /* Optional COSE signatures (future OTA authenticity layer). */

@@ -126,7 +126,8 @@ PY
 PATCHGEN="$ROOT/cli/tinymldelta_patchgen.py"
 patchgen() { "$PY" "$PATCHGEN" "$@" --algo crc32 >/dev/null; }
 KINDS="identical scattered growth shrink rle large copyadd_basic copyadd_shift"
-if "$PY" -c "import lz4" >/dev/null 2>&1; then KINDS="$KINDS lz4"; fi
+HAVE_LZ4=0
+if "$PY" -c "import lz4" >/dev/null 2>&1; then KINDS="$KINDS lz4"; HAVE_LZ4=1; fi
 B="$WORK/base.bin" T="$WORK/target.bin" O="$WORK/out.bin"
 WRITE_BLOCKS="1 4 8"
 # An older model left in the inactive slot, as it is for every update after
@@ -155,17 +156,19 @@ for kind in $KINDS; do
   check "$kind copy/add over an older model (nor, write block 8)" nor "$T" --write-block 8 \
     --old "$WORK/old.bin" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
   # The COPY/ADD format: ADD payloads in RAW or RLE, and with --lz4 also LZ4
-  # (PatchGen falls back to RAW and RLE without the lz4 package).
+  # (when the lz4 package is installed: PatchGen refuses --lz4 without it).
   patchgen "$B" "$T" "$WORK/ca.tmd" --format copyadd
-  patchgen "$B" "$T" "$WORK/calz4.tmd" --format copyadd --lz4 --lz4-window 4096
   check "$kind COPY/ADD (ram)" ram "$T" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
   check "$kind COPY/ADD (ram, crc32 compiled out)" nocheck "$T" "$B" "$WORK/ca.tmd" "$O" "$SLOT"
   for wb in $WRITE_BLOCKS; do
     check "$kind COPY/ADD (nor, write block $wb)" nor "$T" --write-block "$wb" \
       "$B" "$WORK/ca.tmd" "$O" "$SLOT"
   done
-  check "$kind COPY/ADD with lz4 over an older model (nor, write block 8)" nor "$T" --write-block 8 \
-    --old "$WORK/old.bin" "$B" "$WORK/calz4.tmd" "$O" "$SLOT"
+  if [ "$HAVE_LZ4" = 1 ]; then
+    patchgen "$B" "$T" "$WORK/calz4.tmd" --format copyadd --lz4 --lz4-window 4096
+    check "$kind COPY/ADD with lz4 over an older model (nor, write block 8)" nor "$T" --write-block 8 \
+      --old "$WORK/old.bin" "$B" "$WORK/calz4.tmd" "$O" "$SLOT"
+  fi
 done
 
 # baseA -> targetA -> target2 for the update sequence; baseB has baseA's length
