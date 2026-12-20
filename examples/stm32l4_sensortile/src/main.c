@@ -186,9 +186,8 @@ int main(void)
   const unsigned long slot_bytes = TMD_SLOT_BYTES;
   board_log("slotA   0x%08lx  %lu bytes\r\n", (unsigned long)TMD_SLOT_A_ADDR, slot_bytes);
   board_log("slotB   0x%08lx  %lu bytes\r\n", (unsigned long)TMD_SLOT_B_ADDR, slot_bytes);
-  board_log("journal 0x%08lx  marker 0x%08lx  staging 0x%08lx\r\n",
-            (unsigned long)TMD_JOURNAL_ADDR, (unsigned long)TMD_MARKER_ADDR,
-            (unsigned long)TMD_STAGING_ADDR);
+  board_log("marker  0x%08lx  staging 0x%08lx\r\n",
+            (unsigned long)TMD_MARKER_ADDR, (unsigned long)TMD_STAGING_ADDR);
 
   g_status.slot_active_before = tmd_ports()->get_active_slot();
   report_slots("BEFORE");
