@@ -42,10 +42,12 @@ def _lz4_block_decode(src: bytes, limit: int = 1 << 30) -> bytes:
                     b = src[sp]
                     sp += 1
                     litlen += b
-                    if b != 255:
+                    if b != 255 or litlen > limit:
                         break
             if sp + litlen > n:
                 raise ValueError("LZ4 literals run past the block")
+            if len(out) + litlen > limit:
+                raise ValueError("LZ4 record decodes past the window")
             out += src[sp : sp + litlen]
             sp += litlen
             if sp >= n:
@@ -58,17 +60,18 @@ def _lz4_block_decode(src: bytes, limit: int = 1 << 30) -> bytes:
                     b = src[sp]
                     sp += 1
                     matchlen += b
-                    if b != 255:
+                    if b != 255 or matchlen > limit:
                         break
             matchlen += 4
             if offset == 0 or offset > len(out):
                 raise ValueError("LZ4 match offset out of range")
+            # Checked before copying, so a huge match length fails at once.
+            if len(out) + matchlen > limit:
+                raise ValueError("LZ4 record decodes past the window")
             mp = len(out) - offset
             for _ in range(matchlen):
                 out.append(out[mp])
                 mp += 1
-            if len(out) > limit:
-                break
     except IndexError as e:
         raise ValueError("truncated LZ4 block") from e
     if len(out) > limit:

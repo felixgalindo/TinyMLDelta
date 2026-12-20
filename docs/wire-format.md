@@ -81,7 +81,9 @@ trailer := u32 CRC-32 (zlib) of every byte before it
 ### Apply order
 
 The device core will check a COPY/ADD patch in this order. The Python reference
-applier (`tests/python/applier.py`) follows it now.
+applier (`tests/python/applier.py`) follows it now, except for the signature,
+the metadata (it skips the TLVs without parsing them) and slot sizes, which
+belong to the device.
 
 1. Header sanity: version, lengths, minimum patch length.
 2. The whole-patch CRC. Nothing is written to flash before it passes.
