@@ -97,9 +97,11 @@ size_t used = interpreter.arena_used_bytes();   // peak for THIS model
 - **Guidance:** measure `arena_used_bytes()` for each model you might deploy, take
   the max, add 25–50% head-room, round to alignment. Re-check whenever you add a
   bigger model to the roadmap.
-- **Enforcement:** set `TMD_FIRMWARE_ARENA_BYTES` to `kArenaSize`. PatchGen emits
-  `REQ_ARENA_BYTES` (estimated; tune with `--arena-factor`); the runtime rejects
-  any patch whose requirement exceeds the firmware's arena. **This plumbing
+- **Enforcement:** set `TMD_FIRMWARE_ARENA_BYTES` to `kArenaSize`. PatchGen
+  derives `REQ_ARENA_BYTES` from a TFLite target by default; it is an estimate,
+  so pass the measured figure with `--req-arena`. The runtime rejects any patch
+  whose requirement exceeds the firmware's arena, and, with `TMD_REQUIRE_META`
+  including `0x02`, any patch that does not state it. **This plumbing
   already exists** — you're just provisioning generously instead of tightly.
 - **Cost:** RAM, permanently reserved (the real cost on small-SRAM parts).
 - **Limit:** bounded by physical SRAM.
@@ -119,7 +121,7 @@ needs **both** slots sized for the *largest* model in the envelope, not today's.
                                 / TMD_SECTOR_SZ) * TMD_SECTOR_SZ)  /* sector-aligned */
 ```
 
-- **Guidance:** flash budget ≈ `2 × TMD_SLOT_BYTES + journal sector + firmware`.
+- **Guidance:** flash budget ≈ `2 × TMD_SLOT_BYTES + slot-marker storage + patch staging + firmware`.
   Pick `TMD_MAX_MODEL_BYTES` from your roadmap, not your current model, so you
   don't have to re-lay-out flash later.
 - **Enforcement (suggested addition):** declare the slot capacity so PatchGen can
@@ -174,6 +176,9 @@ To enable field architecture updates on a deployment:
       `TMD_FIRMWARE_OPSET_HASH`.
 - [ ] **Arena:** measure `arena_used_bytes()` across candidate models; set
       `TMD_FIRMWARE_ARENA_BYTES` = max + 25–50% head-room.
+- [ ] **Require the metadata:** set `TMD_REQUIRE_META` to the tags you check
+      (`0x06` for arena and ABI, plus `0x08` and `0x10` for the op-set and I/O
+      hashes), so a patch without them is rejected.
 - [ ] **Slots:** size `TMD_SLOT_BYTES` for the largest roadmap model + margin,
       sector-aligned; budget `2×` for A/B.
 - [ ] **I/O:** read shapes/quant/class-count at runtime; ship a label map in

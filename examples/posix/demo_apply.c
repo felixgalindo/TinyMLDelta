@@ -38,8 +38,7 @@
  * The TinyMLDelta runtime calls the port layer when it needs to:
  *   - read/erase/write flash
  *   - update active slot
- *   - use journaling for crash-safe updates
- *   - print log messages
+ *   - print log messages (when built with TMD_FEAT_LOG=1)
  */
 void tmd_posix_set_flash_path(const char* path);
 void tmd_posix_set_active_slot_path(const char* path);
@@ -124,7 +123,7 @@ int main(int argc, char** argv) {
    *   - Validate compatibility guardrails (arena, ABI, opset, IO schema)
    *   - Validate integrity digests (CRC32)
    *   - Write to the inactive slot
-   *   - Update journaling for crash safety
+   *   - Read it back and check the target digest
    *   - Atomically flip active slot on success
    */
   tmd_status_t st = tmd_apply_patch_from_memory(patch, patch_len);

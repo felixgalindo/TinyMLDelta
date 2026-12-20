@@ -9,8 +9,8 @@ by default; authenticity is **opt-in and pluggable**, and designed to be
 
 | Mechanism | Catches |
 |-----------|---------|
-| CRC32 per chunk | accidental corruption of a chunk in transit |
-| Base/target digests in the header | wrong/garbled model lengths |
+| CRC-32 over the whole patch (the COPY/ADD format; positional patches carry one per chunk) | accidental corruption of the patch in transit, found before anything is written |
+| **Target digest check**, read back from the built slot before the flip | activating a slot that was built wrong (bad write, flash not erased, records that do not produce the target) |
 | **Base-slot digest verify** (`TMD_FEAT_VERIFY_BASE`, default on) | applying a patch built for a *different* base model |
 
 > **CRC32 is integrity, not security.** It detects accidental corruption, not
