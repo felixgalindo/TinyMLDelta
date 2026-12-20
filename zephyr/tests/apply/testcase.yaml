@@ -1,0 +1,10 @@
+common:
+  tags: tinymldelta
+  integration_platforms:
+    - native_sim
+tests:
+  tinymldelta.apply:
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+      - nrf52840dk/nrf52840

@@ -68,6 +68,7 @@ def measure(base: bytes, target: bytes) -> dict:
         # Optional: bsdiff4 (gold-standard small patch, but O(n) RAM on device)
         try:
             import bsdiff4
+
             row["bsdiff_bytes"] = len(bsdiff4.diff(base, target))
         except Exception:
             row["bsdiff_bytes"] = None
@@ -76,6 +77,7 @@ def measure(base: bytes, target: bytes) -> dict:
         try:
             import io
             import detools
+
             buf = io.BytesIO()
             detools.create_patch(io.BytesIO(base), io.BytesIO(target), buf)
             row["detools_bytes"] = len(buf.getvalue())

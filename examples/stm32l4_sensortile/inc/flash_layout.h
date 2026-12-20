@@ -11,9 +11,10 @@
  *   Page size     : 2 KiB  (smallest erasable unit)
  *   Write unit    : 64-bit DOUBLEWORD, 8-byte aligned, ERASED (0xFF) target only
  *
- * That write rule is the whole reason tmd_port_stm32l4.c exists: the TinyMLDelta
- * core writes chunks of arbitrary offset and length (3 bytes at an odd address is
- * normal), which real NOR flash cannot do. The port buffers a full page in RAM,
+ * For COPY/ADD patches the core writes whole, aligned doublewords into an erased
+ * slot (the port reports write_block = 8). Positional patches write chunks of
+ * arbitrary offset and length (3 bytes at an odd address is normal), which real
+ * NOR flash cannot do, so tmd_port_stm32l4.c buffers a full page in RAM,
  * read-modify-writes it, then erases and reprograms.
  *
  * -----------------------------------------------------------------------------
@@ -27,7 +28,7 @@
  *   +--------------------------+ 0x08068000  page 208
  *   | SLOT B   (model)         |   32 KiB    16 pages
  *   +--------------------------+ 0x08070000  page 224
- *   | journal                  |    2 KiB     1 page   (append-only records)
+ *   | reserved (metadata)      |    2 KiB     1 page   (not used by the core)
  *   +--------------------------+ 0x08070800  page 225
  *   | active-slot marker       |    2 KiB     1 page
  *   +--------------------------+ 0x08071000  page 226
@@ -61,8 +62,10 @@
                                                it with FLASH LENGTH = 384K */
 #define TMD_SLOT_B_ADDR      0x08068000u
 
-#define TMD_JOURNAL_ADDR     0x08070000u
-#define TMD_JOURNAL_BYTES    L4_PAGE_SZ
+/* Reserved for core metadata (tmd_layout_t.meta_addr). The core does not use
+ * it today; the page keeps the map stable for a later resume record. */
+#define TMD_META_ADDR        0x08070000u
+#define TMD_META_BYTES       L4_PAGE_SZ
 
 #define TMD_MARKER_ADDR      0x08070800u    /* one page */
 

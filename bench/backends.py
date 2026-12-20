@@ -34,10 +34,10 @@ import tinymldelta_patchgen as pg  # noqa: E402  (find_diffs, rle_encode)
 
 # Static decode-feasibility annotation per backend (the critical second number).
 DECODE_RAM = {
-    "raw":       "0 B (write-through)",
-    "rle":       "~1 KB streaming",
-    "lz4":       "~4-16 KB window",
-    "bsdiff":    "O(n) — NOT MCU-deployable",
+    "raw": "0 B (write-through)",
+    "rle": "~1 KB streaming",
+    "lz4": "~4-16 KB window",
+    "bsdiff": "O(n) — NOT MCU-deployable",
     "gzip_full": "~32 KB window (full model)",
 }
 MCU_OK = {"raw": True, "rle": True, "lz4": True, "bsdiff": False, "gzip_full": True}
@@ -76,6 +76,7 @@ def measure_backends(base: bytes, target: bytes) -> dict:
     # lz4 (optional): compress the delta payload
     try:
         import lz4.block as _lz4
+
         add("lz4", len(_lz4.compress(payload, store_size=False)))
     except Exception:
         add("lz4", None)
@@ -83,6 +84,7 @@ def measure_backends(base: bytes, target: bytes) -> dict:
     # bsdiff (optional): whole-file delta — size reference, not deployable
     try:
         import bsdiff4
+
         add("bsdiff", len(bsdiff4.diff(base, target)))
     except Exception:
         add("bsdiff", None)
@@ -110,8 +112,10 @@ def main():
     for name in ["raw", "rle", "lz4", "bsdiff", "gzip_full"]:
         r = res[name]
         ratio = f"{r['ratio']*100:.2f}%" if r["ratio"] is not None else "—"
-        print(f"  {name:10} {_fmt(r['bytes']):>12} {ratio:>8}  "
-              f"{r['decode_ram']:24} {'yes' if r['mcu'] else 'NO'}")
+        print(
+            f"  {name:10} {_fmt(r['bytes']):>12} {ratio:>8}  "
+            f"{r['decode_ram']:24} {'yes' if r['mcu'] else 'NO'}"
+        )
 
 
 if __name__ == "__main__":

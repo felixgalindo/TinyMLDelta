@@ -1,0 +1,29 @@
+# Size budgets of tinymldelta_core.o on Cortex-M4 (-Os), per configuration id
+# of measure_size.sh: the largest allowed code (.text), then the largest
+# allowed peak stack. `tests/size/measure_size.sh --check` fails when a
+# configuration is over either budget or lacks one; CI runs it.
+#
+# Code: defaults and lz4 are the project's size targets, at most 2,048 B for
+# the default build and 2,560 B with LZ4 (plus its 4 KiB window in .bss, which
+# the budget does not count). The others are a multiple of 256 B above their
+# size when the budget was set, with 10% to 18% of headroom, to catch
+# accidental growth (with arm-none-eabi-gcc 13.3: legacy 2,328 B -> 2,560,
+# posonly 1,344 B -> 1,536 and log 2,824 B -> 3,328, set when the core began
+# reading patches through tmd_patch_src_t; lz4legacy 2,776 B -> 3,072, set
+# with the stack budgets).
+#
+# Stack: a multiple of 256 B above the peak when the budget was set, with 13%
+# to 21% of headroom (with arm-none-eabi-gcc 13.3: 1,296 to 1,360 B -> 1,536,
+# and lz4legacy, the deepest, 1,480 B -> 1,792). Most of it is the 1,024 B
+# TMD_SCRATCH_SZ work buffer, so a change that puts a second 1 KiB buffer on
+# the stack fails here.
+#
+# Raise a budget only with the reason in the pull request.
+#
+# id      code stack
+defaults  2048 1536
+lz4       2560 1536
+legacy    2560 1536
+lz4legacy 3072 1792
+posonly   1536 1536
+log       3328 1536
