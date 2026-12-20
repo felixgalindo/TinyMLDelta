@@ -16,7 +16,7 @@ from conftest import REPO_ROOT
 
 SCRIPT = os.path.join(REPO_ROOT, "tests", "size", "measure_size.sh")
 BUDGET = os.path.join(REPO_ROOT, "tests", "size", "budget.txt")
-CONFIGS = ("defaults", "lz4", "legacy", "posonly", "log")
+CONFIGS = ("defaults", "lz4", "legacy", "lz4legacy", "posonly", "log")
 
 pytestmark = pytest.mark.skipif(
     shutil.which(os.environ.get("CROSS_CC", "arm-none-eabi-gcc")) is None,
