@@ -92,14 +92,16 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
 - Edge Impulse SDK integration (external model loading)
 - RAW, RLE, and LZ4 chunk encoding (LZ4 via `--lz4`; device needs `TMD_FEAT_LZ4TINY`)
 - **COPY/ADD structure-aware patches** (`--copy-add`; device needs `TMD_FEAT_COPYADD`)
-  — robust to serialization offset shifts and model growth (architecture updates)
+  — robust to serialization offset shifts and model growth (architecture updates);
+  built with erase-first, whole-block writes, so they work on NOR flash
 - Base-slot digest verification (`TMD_FEAT_VERIFY_BASE`, default on)
+- Target digest check of the built slot before the flip
 - **Opt-in patch authenticity** (`TMD_FEAT_VERIFY_SIG`) via a pluggable,
   crypto-agnostic `verify_patch()` port — see below
 
 ## Security
 
-TinyMLDelta separates **integrity** (default: CRC32 + base-slot digest verify)
+TinyMLDelta separates **integrity** (default: CRC32, base and target digest checks)
 from **authenticity** (opt-in). CRC32 is integrity, *not* security — production
 deployments over an untrusted channel should enable signing.
 

@@ -58,14 +58,20 @@ typedef struct {
  *   - slotA: location + size
  *   - slotB: location + size
  *   - meta_addr/meta_size: region reserved for journaling or metadata pages
+ *   - write_block: the flash's write-block size
  *
  * The core uses these values to copy slots atomically and safely.
  */
 typedef struct {
   tmd_slot_t slotA;     /**< Primary model slot */
   tmd_slot_t slotB;     /**< Secondary model slot */
-  uint32_t   meta_addr; /**< Flash region used for journaling */
-  uint32_t   meta_size; /**< Journal size in bytes */
+  uint32_t meta_addr; /**< Flash region used for journaling */
+  uint32_t meta_size; /**< Journal size in bytes */
+  uint32_t write_block; /**< Smallest unit the flash programs, in bytes: 1 for
+                             byte-writable storage, 4 on nRF52, 8 on STM32L4.
+                             0 means 1. It must divide TMD_SCRATCH_SZ and both
+                             slots' address and size; COPY/ADD builds then
+                             write only whole, aligned blocks. */
 } tmd_layout_t;
 
 /* --------------------------------------------------------------------------
@@ -85,7 +91,7 @@ typedef struct {
   uint32_t magic;          /**< Must match TMD_JOURNAL_MAGIC */
   uint32_t patch_id;       /**< Optional patch identifier */
   uint32_t next_chunk_idx; /**< Next unapplied chunk index */
-  uint8_t  target_slot;    /**< Destination slot (0=A, 1=B) */
+  uint8_t target_slot;    /**< Destination slot (0=A, 1=B) */
 } tmd_journal_t;
 
 /* --------------------------------------------------------------------------
@@ -95,10 +101,19 @@ typedef struct {
  *
  * The TinyMLDelta core ONLY communicates through these pointers.
  *
- * All functions must obey flash constraints:
- *   - erase must align to sector boundaries (platform-specific)
- *   - write must respect write-granularity (platform-specific)
- *   - read must behave like raw flash reads
+ * What the core asks of the flash functions:
+ *   - erase: the core erases a whole slot (slot address and size), so slots
+ *     must be sector-aligned.
+ *   - write, COPY/ADD patches: after erasing the inactive slot the core writes
+ *     it from the start in increasing address order, in whole, aligned write
+ *     blocks (tmd_layout_t.write_block), each block once. This is safe on NOR
+ *     flash; the port needs no page cache.
+ *   - write, positional chunk patches: the core copies the active slot and then
+ *     writes chunks over bytes it already wrote, at any offset and length. That
+ *     needs storage that can rewrite bytes in place (RAM, a file, or a port
+ *     with a page cache). On NOR flash the result fails the target digest check
+ *     and is not activated.
+ *   - read: plain reads at any offset and length.
  */
 typedef struct {
   /* -------------------- Flash primitives -------------------- */
@@ -106,7 +121,7 @@ typedef struct {
       /**< Erase len bytes starting at addr. Fills region with 0xFF. */
 
   bool (*flash_write)(uint32_t addr, const void* src, uint32_t len);
-      /**< Write len bytes at addr. Must support partial-page writes if MCU allows. */
+      /**< Write len bytes at addr; see the write rules above. */
 
   bool (*flash_read)(uint32_t addr, void* dst, uint32_t len);
       /**< Read len bytes from addr into dst. */

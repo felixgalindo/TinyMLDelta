@@ -3,10 +3,10 @@
 Makes the PatchGen CLI importable and locatable from the tests regardless of
 where pytest is invoked from.
 """
+
 import os
 import subprocess
 import sys
-import tempfile
 
 import pytest
 
@@ -21,6 +21,7 @@ sys.path.insert(0, CLI_DIR)
 @pytest.fixture
 def make_patch(tmp_path):
     """Return a function (base_bytes, target_bytes) -> patch_bytes via PatchGen."""
+
     def _make(base: bytes, target: bytes, algo: str = "crc32", extra=None) -> bytes:
         bp = tmp_path / "base.bin"
         tp = tmp_path / "target.bin"
@@ -33,4 +34,5 @@ def make_patch(tmp_path):
         res = subprocess.run(cmd, capture_output=True, text=True)
         assert res.returncode == 0, f"patchgen failed: {res.stderr}"
         return pp.read_bytes()
+
     return _make

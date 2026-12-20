@@ -325,17 +325,34 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("provision"); p.add_argument("model");  p.set_defaults(fn=cmd_provision)
-    p = sub.add_parser("stage");     p.add_argument("patch");  p.set_defaults(fn=cmd_stage)
-    p = sub.add_parser("readslot");  p.add_argument("slot", choices=list("ABab")); p.add_argument("out"); p.set_defaults(fn=cmd_readslot)
-    p = sub.add_parser("verify");    p.add_argument("expect"); p.set_defaults(fn=cmd_verify)
-    p = sub.add_parser("status");    p.set_defaults(fn=cmd_status)
+    p = sub.add_parser("provision")
+    p.add_argument("model")
+    p.set_defaults(fn=cmd_provision)
+
+    p = sub.add_parser("stage")
+    p.add_argument("patch")
+    p.set_defaults(fn=cmd_stage)
+
+    p = sub.add_parser("readslot")
+    p.add_argument("slot", choices=list("ABab"))
+    p.add_argument("out")
+    p.set_defaults(fn=cmd_readslot)
+
+    p = sub.add_parser("verify")
+    p.add_argument("expect")
+    p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("status")
+    p.set_defaults(fn=cmd_status)
+
     p = sub.add_parser("run")
     p.add_argument("patch")
     p.add_argument("--expect", help="target .tflite to verify against afterwards")
     p.add_argument("--wait", type=int, default=60, help="seconds to wait for completion")
     p.set_defaults(fn=cmd_run)
-    p = sub.add_parser("reset");     p.set_defaults(fn=cmd_reset)
+
+    p = sub.add_parser("reset")
+    p.set_defaults(fn=cmd_reset)
 
     args = ap.parse_args()
     sys.exit(args.fn(args) or 0)
