@@ -114,10 +114,10 @@ What it does not do:
 
 - **Save flash wear.** Each update erases the inactive slot and programs the
   new model once, whatever the patch size, as a whole-model A/B update does:
-  a patch saves transfer, not erase cycles. On every C integration case the
-  NOR-flash test port checks that no sector is erased twice, no write block is
-  programmed twice, and the running model's sectors are never touched
-  (`tests/c/run_core_tests.sh`).
+  a patch saves transfer, not erase cycles. In every C integration case that
+  runs on the NOR-flash test port, the port checks that no sector is erased
+  twice, no write block is programmed twice, and the running model's sectors
+  are never touched (`tests/c/run_core_tests.sh`).
 - **Save storage.** The device needs two model slots, each as large as the
   largest model, and the slot marker. The whole patch must also be in RAM
   while it applies, because `tmd_apply_patch_from_memory()` reads it from
@@ -142,12 +142,15 @@ What it does not do:
   only after the new one passes the target digest check (skipped only by
   `TMD_NO_CHECK` builds and by patches with no digest), and an interrupted
   update is simply applied again
-- Arduino UNO Q demo, applying patches on the board's Linux side, into RAM
+- Arduino UNO Q demo, applying patches on the board's Linux side, into RAM.
+  Last run on the board in March 2026 with a positional patch (output above);
+  not run since the COPY/ADD format, and not built in CI
 - STM32L4 bare-metal port, run on a SensorTile (STM32L476JG) with positional
   patches, in
   [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md); its
   later changes have not been run on hardware yet
-- Edge Impulse SDK integration (external model loading), in the UNO Q demo
+- Edge Impulse SDK variant of the UNO Q demo (external model loading); no
+  recorded run, and not built in CI
 - **COPY/ADD structure-aware patches** (the default format): COPY
   records reuse runs of the base, and ADD records carry new bytes as RAW, RLE or
   LZ4 (LZ4 via `--lz4`; device needs `TMD_FEAT_LZ4TINY`). They are robust to
@@ -281,7 +284,8 @@ cd examples/posix
 
 Makes a patch from the committed models in `examples/modelgen/`, applies it to
 a simulated flash image and checks the result, on macOS or Linux.
-`./run_demo.sh --regen-models` makes new models first (needs TensorFlow).
+`./run_demo.sh --regen-models` makes new models first, in
+`examples/posix/regen/` (needs TensorFlow).
 
 ### Option B — Arduino UNO Q + Modulino Thermo (HS3003)
 

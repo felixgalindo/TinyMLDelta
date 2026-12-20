@@ -82,8 +82,11 @@ and releases will be tagged with a stated wire-format compatibility policy
   fails when that compiler version changes, so the table gets measured again.
 - The POSIX demo's models (`examples/modelgen/base.tflite` and
   `target.tflite`) are committed, so the demo and the README's numbers do not
-  depend on the TensorFlow version. `run_demo.sh --regen-models` makes new
-  ones.
+  depend on the TensorFlow version. `make_models.py` takes `--seed` (default
+  0) and `--out-dir` and prints the TensorFlow version; the committed pair is
+  what seed 0 gives with TensorFlow 2.21.0, byte for byte.
+  `run_demo.sh --regen-models` makes new ones in `examples/posix/regen/`,
+  leaving the committed pair alone, and the demo honors `MAKE`.
 
 ### Changed
 

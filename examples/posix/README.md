@@ -46,8 +46,9 @@ cd ../examples/posix
 
 1. Detects repo, model, and demo directories
 2. Uses the committed `base.tflite` and `target.tflite` in `examples/modelgen/`,
-   or with `--regen-models` generates new ones with TensorFlow (their sizes
-   then depend on the TensorFlow version)
+   or with `--regen-models` generates new ones with TensorFlow in
+   `examples/posix/regen/` and uses those (with TensorFlow 2.21.0 they are
+   the committed pair again; another version may give other sizes)
 3. Runs `tinymldelta_patchgen.py` to create `patch.tmd`
 4. Builds the POSIX demo app (`demo_apply`) using Clang
 5. Creates a simulated flash image (`flash.bin`) with the base model in both

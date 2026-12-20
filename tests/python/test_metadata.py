@@ -1,9 +1,9 @@
 """Tests for the TFLite metadata extractor (cli/tinymldelta_meta_compute.py).
 
 Uses the POSIX demo's committed models in examples/posix/, a weight update of
-one model: same operators, same inputs and outputs. (The larger models in
-examples/modelgen/ are generated with TensorFlow and not committed.) Skipped if
-`tflite` is not installed.
+one model: same operators, same inputs and outputs. (The larger pair in
+examples/modelgen/ is the README's patch-size example.) Skipped if `tflite` is
+not installed.
 """
 
 import importlib

@@ -1,10 +1,10 @@
 # TinyMLDelta Model Generator Demo
 
-This folder contains a small helper script that generates two simple  
+This folder contains a small helper script that generates two simple
 TensorFlow Lite models:
 
-- `base.tflite` – initial version  
-- `target.tflite` – same architecture, slightly different weights  
+- `base.tflite` – initial version
+- `target.tflite` – same architecture, with noise added to the last layer's weights
 
 This lets you test TinyMLDelta *end-to-end* without writing ML code.
 
@@ -27,26 +27,24 @@ At minimum, you need TensorFlow.
 From the TinyMLDelta repo root:
 
 ```bash
-cd examples/modelgen
-python3 make_models.py
-cd ../..
+python3 examples/modelgen/make_models.py --out-dir /tmp/models
 ```
 
-You should see output similar to:
-
-```text
-[ModelGen] Saved base.tflite (XXXX bytes)
-[ModelGen] Saved target.tflite (XXXX bytes)
-[ModelGen] Done.
-```
-
-The generated models live in `examples/modelgen/`.
+It prints the TensorFlow version and the seed, then the size of each model.
+`--seed N` (default 0) sets the initial weights and the noise; `--out-dir`
+(default: the current directory) is where the two files go.
 
 ## The committed models
 
 `base.tflite` and `target.tflite` are committed (67,664 B each), so the POSIX
 demo and the patch sizes in the top-level README do not depend on your
-TensorFlow version. `make_models.py` overwrites them: the noise it adds is not
-seeded and the file size depends on the TensorFlow version, so new models give
-other patch sizes. `tests/python/test_readme_numbers.py` checks the README's
-table against the committed pair.
+TensorFlow version. They were made with `make_models.py --seed 0` and
+TensorFlow 2.21.0. With that seed and version the script writes the same
+bytes again; another version may convert them differently and give other
+patch sizes. `tests/python/test_readme_numbers.py` checks the README's
+table against the committed pair and, with TensorFlow 2.21.0 installed, that
+the script reproduces it.
+
+`examples/posix/run_demo.sh --regen-models` writes new models to
+`examples/posix/regen/` and runs the demo on those, leaving the committed
+pair as it is.
