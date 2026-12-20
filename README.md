@@ -57,7 +57,7 @@ CI uses; other compilers give somewhat different sizes. CI checks this table
 | Build | Code | Read-only data | Static RAM | Build flags |
 |-------|-----:|---------------:|-----------:|-------------|
 | defaults: COPY/ADD, RAW and RLE, CRC32, logging off | 1,532 B | 0 B | 0 B | none |
-| defaults + LZ4 | 1,776 B | 0 B | 4,096 B | `-DTMD_FEAT_LZ4TINY=1` |
+| defaults + LZ4 | 1,792 B | 0 B | 4,096 B | `-DTMD_FEAT_LZ4TINY=1` |
 | COPY/ADD and positional chunks | 2,064 B | 0 B | 0 B | `-DTMD_FEAT_LEGACY_CHUNKS=1` |
 | positional chunks only | 1,112 B | 0 B | 0 B | `-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1` |
 | logging on | 2,540 B | 1,963 B | 0 B | `-DTMD_FEAT_LOG=1` |
