@@ -40,8 +40,10 @@ command -v python3 &>/dev/null || die "python3 not found. Install from https://p
 PY_VER=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
 info "  Python $PY_VER"
 
-info "Installing Python packages (tensorflow numpy)..."
-python3 -m pip install --quiet --upgrade tensorflow numpy
+# tflite lets PatchGen derive the guardrail metadata. TensorFlow is needed
+# only for run_demo.sh --regen-models.
+info "Installing Python packages (tflite)..."
+python3 -m pip install --quiet --upgrade tflite
 ok "Python packages installed."
 
 # ── C compiler ────────────────────────────────────────────────────────────────

@@ -9,8 +9,8 @@ by default; authenticity is **opt-in and pluggable**, and designed to be
 
 | Mechanism | Catches |
 |-----------|---------|
-| CRC32 per chunk | accidental corruption of a chunk in transit |
-| Base/target digests in the header | wrong/garbled model lengths |
+| CRC-32 over the whole patch (the COPY/ADD format; positional patches carry one per chunk) | accidental corruption of the patch in transit, found before anything is written |
+| **Target digest check**, read back from the built slot before the flip | activating a slot that was built wrong (bad write, flash not erased, records that do not produce the target) |
 | **Base-slot digest verify** (`TMD_FEAT_VERIFY_BASE`, default on) | applying a patch built for a *different* base model |
 
 > **CRC32 is integrity, not security.** It detects accidental corruption, not
@@ -41,6 +41,12 @@ TMD_FEAT_VERIFY_SIG = 0   -> integrity only (CRC32 + base digest)
 TMD_FEAT_VERIFY_SIG = 1   -> require P->verify_patch() to pass (fail-closed)
 ```
 
+`verify_patch()` takes the patch in memory, so in a build with
+`TMD_FEAT_VERIFY_SIG`, `tmd_apply()`, which reads the patch through a
+callback, refuses every patch with `TMD_STATUS_ERR_SIGNATURE`. Apply signed
+patches with `tmd_apply_patch_from_memory()`. A verifier that reads through
+the callback is part of roadmap 4.7.
+
 ## Threat model
 
 An untrusted OTA channel (BLE/LoRa/Wi-Fi/cellular) that can intercept, modify, or
@@ -60,7 +66,7 @@ attacker-controlled inference. Production needs the patch to be:
 | Hash | **SHA-256** over header+meta+body |
 | Signed envelope | **COSE_Sign1** (RFC 9052) |
 | Update manifest | **SUIT** (RFC 9019) — signed manifest: digest, version, dependencies, install steps. Pairs with MCUboot. |
-| Anti-rollback | monotonic version/sequence number ≥ stored min-version (OTP/secure storage) |
+| Anti-rollback | monotonic version/sequence number compared with a stored minimum (OTP/secure storage); TinyMLDelta's proposed rule is "greater than the confirmed version" ([update-lifecycle.md](update-lifecycle.md)) |
 | Key storage | device **public** key (or its hash) in OTP/fuses or a secure element (ATECC608, SE050) / TrustZone, rooted in secure boot |
 | Confidentiality | **AES-GCM** payload encryption (COSE_Encrypt), per-device key |
 

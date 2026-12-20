@@ -18,15 +18,23 @@ Users can test TinyMLDelta patch generation and embedded delta-apply flows
 without training or collecting data.
 
 Usage:
-    python3 make_models.py
+    python3 make_models.py [--seed N] [--out-dir DIR]
 
-Outputs:
+Outputs (in DIR, the current directory by default):
     base.tflite
     target.tflite
+
+The seed (0 by default) sets the initial weights and the noise. With the same
+seed and the same TensorFlow version the output is the same byte for byte;
+another TensorFlow version may convert the models differently. The script
+prints the version it used.
 """
 
-import tensorflow as tf
+import argparse
+import os
+
 import numpy as np
+import tensorflow as tf
 
 
 # -----------------------------------------------------------------------------
@@ -85,13 +93,23 @@ def save_tflite(keras_model, path: str):
 # Main
 # -----------------------------------------------------------------------------
 def main():
+    ap = argparse.ArgumentParser(description="Make the base and target demo models.")
+    ap.add_argument("--seed", type=int, default=0, help="random seed (default 0)")
+    ap.add_argument("--out-dir", default=".", help="where to write them (default: here)")
+    args = ap.parse_args()
+
+    print(f"[ModelGen] TensorFlow {tf.__version__}, seed {args.seed}")
+    tf.keras.utils.set_random_seed(args.seed)
+    rng = np.random.default_rng(args.seed)
+    os.makedirs(args.out_dir, exist_ok=True)
+
     print("[ModelGen] Building base sensor model...")
 
     # 1) Build the base model.
     base_model = build_sensor_model()
 
     # Export baseline version.
-    save_tflite(base_model, "base.tflite")
+    save_tflite(base_model, os.path.join(args.out_dir, "base.tflite"))
 
     # 2) Create a “target” model by nudging the final Dense layer weights.
     print("[ModelGen] Nudging dense2 weights to create target version...")
@@ -100,14 +118,14 @@ def main():
 
     # Minor random perturbation ensures small patch sizes while still
     # exercising the diff logic in TinyMLDelta.
-    w2 = w + 0.005 * np.random.randn(*w.shape).astype(w.dtype)
+    w2 = w + 0.005 * rng.standard_normal(w.shape).astype(w.dtype)
     dense2.set_weights([w2, b])
 
     # Export updated version.
-    save_tflite(base_model, "target.tflite")
+    save_tflite(base_model, os.path.join(args.out_dir, "target.tflite"))
 
     print("\n[ModelGen] Done.")
-    print("Generated: base.tflite and target.tflite")
+    print(f"Generated: base.tflite and target.tflite in {args.out_dir}")
 
 
 if __name__ == "__main__":

@@ -33,6 +33,11 @@ offsets of every buffer after it → ~100% of the byte stream differs even thoug
 the *semantic* change is tiny. Byte-level diffing is structurally the wrong tool
 for architecture updates.
 
+The COPY/ADD format addresses this with COPY/ADD records, which describe moved
+bytes as a COPY of the base instead of as changed bytes:
+
+![Positional chunks against COPY/ADD records for the same update](diagrams/copy-add-format.drawio.svg)
+
 > Caveat learned the hard way: comparing *untrained* models also inflates diffs,
 > because zero-initialized biases/BN-betas get deduplicated and a tiny change
 > breaks the dedup. Always benchmark architecture deltas with **trained** models.
