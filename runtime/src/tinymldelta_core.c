@@ -23,15 +23,16 @@
   } while (0)
 #endif
 
+/* RLE and LZ4 decode positional chunks only; COPY/ADD ADD payloads are RAW. */
+#define TMD_USE_RLE (TMD_FEAT_LEGACY_CHUNKS && TMD_FEAT_RLE)
+#define TMD_USE_LZ4 (TMD_FEAT_LEGACY_CHUNKS && TMD_FEAT_LZ4TINY)
+
 /**
  * @brief True when [off, off + len) lies within [0, size).
  *
  * Written so that nothing can wrap: a record with @p off near UINT32_MAX must
  * fail here, not pass because off + len overflowed to a small number.
  */
-/* RLE and LZ4 decode positional chunks only; COPY/ADD ADD payloads are RAW. */
-#define TMD_USE_RLE (TMD_FEAT_LEGACY_CHUNKS && TMD_FEAT_RLE)
-#define TMD_USE_LZ4 (TMD_FEAT_LEGACY_CHUNKS && TMD_FEAT_LZ4TINY)
 
 static bool tmd_range_ok(uint32_t off, uint32_t len, uint32_t size) {
   return off <= size && len <= size - off;
