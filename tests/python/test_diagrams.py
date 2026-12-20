@@ -11,7 +11,8 @@ check that every diagram:
 - has a white background, so it reads in a dark theme;
 - is shown (as an image) in the README or a document;
 
-and that the numbers the wire-format diagram states match the code.
+and that the numbers the wire-format diagram states match the code, and the
+apply-flow diagram gives the statuses the core returns.
 """
 
 import html
@@ -25,6 +26,7 @@ from conftest import REPO_ROOT
 
 DIAGRAMS = os.path.join(REPO_ROOT, "docs", "diagrams")
 INTERNAL_H = os.path.join(REPO_ROOT, "runtime", "include", "tinymldelta_internal.h")
+CORE_C = os.path.join(REPO_ROOT, "runtime", "src", "tinymldelta_core.c")
 
 
 def diagram_files():
@@ -45,6 +47,18 @@ def labels(name):
     _, source = embedded_source(name)
     values = re.findall(r'<mxCell[^>]*\svalue="([^"]*)"', source)
     return [" ".join(html.unescape(v).split()) for v in values if v]
+
+
+def cells(name):
+    """{cell id: label} for the cells that have a label."""
+    _, source = embedded_source(name)
+    out = {}
+    for cell in re.findall(r"<mxCell\s[^>]*>", source):
+        cid = re.search(r'\sid="([^"]*)"', cell)
+        value = re.search(r'\svalue="([^"]*)"', cell)
+        if cid and value and value.group(1):
+            out[cid.group(1)] = " ".join(html.unescape(value.group(1)).split())
+    return out
 
 
 def test_only_drawio_svg_files_in_the_folder():
@@ -114,3 +128,18 @@ def test_wire_format_diagram_matches_the_code():
         f"{n}[{t[:-1]}]" if t.endswith("s") else f"{n} {spelled[t]}" for n, t in zip(names, types)
     )
     assert fields in text, fields
+
+
+def test_apply_flow_diagram_gives_the_statuses_the_core_returns():
+    """Every error status the core returns is in the diagram, and each step
+    lists the ones it can return: either digest check reads flash, which can
+    fail, and the build can meet an ADD encoding the build does not decode."""
+    flow = cells("patch-apply-flow.drawio.svg")
+    with open(CORE_C, encoding="utf-8") as f:
+        returned = set(re.findall(r"return TMD_STATUS_(ERR_[A-Z]+)", f.read()))
+    shown = set(re.findall(r"ERR_[A-Z]+", " ".join(flow.values())))
+    assert returned <= shown, returned - shown
+    assert {"ERR_INTEGRITY", "ERR_FLASH"} <= set(re.findall(r"ERR_[A-Z]+", flow["base_err"]))
+    assert {"ERR_INTEGRITY", "ERR_FLASH"} <= set(re.findall(r"ERR_[A-Z]+", flow["target_err"]))
+    build = set(re.findall(r"ERR_[A-Z]+", flow["build_err"]))
+    assert {"ERR_HDR", "ERR_PARAM", "ERR_UNSUPPORTED", "ERR_FLASH"} <= build

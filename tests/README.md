@@ -28,7 +28,7 @@ can be reproduced locally.
 | `size/measure_size.sh` | Core code size on Cortex-M4 per feature configuration; `--check` fails over `size/budget.txt` |
 | `size/budget.txt` | The largest allowed code size of each configuration: 2,048 B for the defaults and 2,560 B with LZ4, and for the others a multiple of 256 B with 12% to 17% headroom over their size when the budget was set |
 | `python/test_size_budget.py` | The budget check: within the committed budget, over it, a configuration without one, an unknown one, a missing size tool, and a malformed budget file (needs `arm-none-eabi-gcc`) |
-| `python/test_diagrams.py` | The diagrams in `docs/diagrams/`: one `.drawio.svg` per diagram, with an uncompressed embedded source, plain-text labels and a white background, each shown in the README or a document; the wire-format diagram's numbers against PatchGen and `tinymldelta_internal.h` |
+| `python/test_diagrams.py` | The diagrams in `docs/diagrams/`: one `.drawio.svg` per diagram, with an uncompressed embedded source, plain-text labels and a white background, each shown in the README or a document; the wire-format diagram's numbers against PatchGen and `tinymldelta_internal.h`; the apply-flow diagram's statuses against those the core returns, step by step for the digest checks and the build |
 | `python/test_readme_numbers.py` | The README's numbers: its patch-size table, the model and metadata sizes its prose gives and the demo output it shows, against PatchGen on the committed `examples/modelgen/` models (needs `tflite`); that `make_models.py` reproduces those models (needs the TensorFlow version `examples/modelgen/README.md` names); and its footprint table against `measure_size.sh` when the compiler is the version the README names (`README_FOOTPRINT_REQUIRED=1` makes another version a failure) |
 | `fuzz/fuzz_apply.cpp` | libFuzzer target on the apply entry point (NOR port, default features and LZ4). Input: options, base, patch; an option recomputes the trailer CRC. Aborts on a failed slot check, a flash call the port refused, an unknown status, or a success whose slot does not match the target digest |
 | `fuzz/make_corpus.py` | 51 deterministic seeds: PatchGen patches and every COPY/ADD case of `c/craft_patch.py` up to 64 KiB |
@@ -44,7 +44,7 @@ exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
 POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
-Current counts: 178 pytest, 86 C unit checks, 142 C integration cases, 32 fault
+Current counts: 179 pytest, 86 C unit checks, 142 C integration cases, 32 fault
 checks (20,882 corrupt patches and 160 power-loss cases), 51 fuzz seeds replayed,
 19 conformance cases, 3 example self-tests. Counted with the `lz4` and `tflite` packages and
 `arm-none-eabi-gcc` installed; without the compiler the 10 budget tests and the
