@@ -1,0 +1,10 @@
+# TinyMLDelta as a Zephyr module: add this repository to the west manifest or
+# to ZEPHYR_EXTRA_MODULES. See docs/porting-guide.md, "Zephyr".
+name: tinymldelta
+build:
+  cmake: zephyr
+  kconfig: zephyr/Kconfig
+samples:
+  - zephyr/samples
+tests:
+  - zephyr/tests

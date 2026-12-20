@@ -3,3 +3,4 @@ pytest-cov>=4
 numpy>=1.24
 onnx>=1.16
 lz4>=4.0
+tflite>=2.10

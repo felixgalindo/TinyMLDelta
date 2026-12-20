@@ -62,9 +62,12 @@ static const tmd_layout_t g_layout = {
         .size = TMD_POSIX_SLOT_BYTES,
     },
 
-    /* POSIX demo: no metadata region is used, but fields must exist. */
-    .meta_addr = TMD_POSIX_FLASH_BYTES,   /* Disabled */
+    /* Reserved fields; the core does not use them. */
+    .meta_addr = TMD_POSIX_FLASH_BYTES,
     .meta_size = 0u,
+
+    /* A file can be written one byte at a time. */
+    .write_block = 1u,
 };
 
 #endif /* FLASH_LAYOUT_H_ */
