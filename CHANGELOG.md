@@ -68,11 +68,12 @@ and releases will be tagged with a stated wire-format compatibility policy
 - CI jobs: the C tests built `-m32`; the Cortex-M4 cross-compile with the size
   budget; 60 seconds of fuzzing under ASan and UBSan.
 - A port-conformance program (`tests/conformance/`) that any port can run on
-  its target: it checks the layout, erase, program and read, the CRC-32, the
-  slot flip and a full apply through the core. `run_conformance.sh` runs it on
-  the NOR test port and the POSIX example port and checks that it catches
-  eight port defects; `run_all.sh` and the ASan, valgrind and 32-bit CI jobs
-  run it.
+  its target: it checks the layout, erase, program and read, the CRC-32 (if
+  the port sets the optional hook), the slot flip and a full apply through
+  the core, and, in three stages with a reset between each, that the flip
+  survives a reset. `run_conformance.sh` runs it on the NOR test port and the
+  POSIX example port and checks that it catches eight port defects and a lost
+  marker; `run_all.sh` and the ASan, valgrind and 32-bit CI jobs run it.
 - `docs/porting-guide.md`: what a port must provide, and how to check it with
   the conformance program.
 

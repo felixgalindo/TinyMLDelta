@@ -31,9 +31,9 @@ can be reproduced locally.
 | `fuzz/fuzz_apply.cpp` | libFuzzer target on the apply entry point (NOR port, default features and LZ4). Input: options, base, patch; an option recomputes the trailer CRC. Aborts on a failed slot check, a flash call the port refused, an unknown status, or a success whose slot does not match the target digest |
 | `fuzz/make_corpus.py` | 51 deterministic seeds: PatchGen patches and every COPY/ADD case of `c/craft_patch.py` up to 64 KiB |
 | `fuzz/run_fuzz.sh` | Replays the seeds without libFuzzer, or fuzzes for N seconds with clang's libFuzzer |
-| `conformance/tmd_conformance.c` | Port-conformance program for any port, on its target or a host: interface, layout, active slot, CRC-32, erase, program and read, flip, and a full apply of a patch it builds. See `docs/porting-guide.md` |
-| `conformance/nor_main.cpp`, `conformance/posix_main.c` | Run it on the NOR test port (write block, lenient flash, one injected port defect) and on the POSIX example port |
-| `conformance/run_conformance.sh` | Runs it on the NOR port at write blocks 1, 8 and 16 and on lenient flash, and on the POSIX port; then injects eight port defects, one at a time, and expects the check that covers each to fail |
+| `conformance/tmd_conformance.c` | Port-conformance program for any port, on its target or a host: interface, layout, active slot, CRC-32 (skipped when the optional hook is not set), erase, program and read, flip, and a full apply of a patch it builds; and, in three stages with a reset between each, that the flip survives a reset. See `docs/porting-guide.md` |
+| `conformance/nor_main.cpp`, `conformance/posix_main.c` | Run it on the NOR test port (write block, lenient flash, no `crc32` hook, one injected port defect) and on the POSIX example port (also one persistence stage per process) |
+| `conformance/run_conformance.sh` | Runs it on the NOR port at write blocks 1, 8 and 16, on lenient flash and without the `crc32` hook, and on the POSIX port, checking the number of checks that ran; the three persistence stages as three processes on the POSIX port, and a lost marker failing stage 2; then injects eight port defects, one at a time, and expects the check that covers each to fail |
 | `run_all.sh` | Every test suite, as CI runs them (except valgrind) |
 
 The two `examples/*/` reference implementations (`capability_envelope`,
@@ -44,7 +44,7 @@ checks the slot marker after each.
 
 Current counts: 140 pytest, 86 C unit checks, 142 C integration cases, 32 fault
 checks (20,882 corrupt patches and 160 power-loss cases), 51 fuzz seeds replayed,
-13 conformance checks, 3 example self-tests. Counted with the `lz4` and `tflite` packages and
+19 conformance cases, 3 example self-tests. Counted with the `lz4` and `tflite` packages and
 `arm-none-eabi-gcc` installed; without the compiler the 10 budget tests skip.
 
 ## Run locally
