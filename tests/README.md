@@ -29,7 +29,7 @@ can be reproduced locally.
 | `size/budget.txt` | The largest allowed code size of each configuration: 2,048 B for the defaults and 2,560 B with LZ4, and for the others a multiple of 256 B with 12% to 17% headroom over their size when the budget was set |
 | `python/test_size_budget.py` | The budget check: within the committed budget, over it, a configuration without one, an unknown one, a missing size tool, and a malformed budget file (needs `arm-none-eabi-gcc`) |
 | `fuzz/fuzz_apply.cpp` | libFuzzer target on the apply entry point (NOR port, default features and LZ4). Input: options, base, patch; an option recomputes the trailer CRC. Aborts on a failed slot check, a flash call the port refused, an unknown status, or a success whose slot does not match the target digest |
-| `fuzz/make_corpus.py` | 48 deterministic seeds: PatchGen patches and every COPY/ADD case of `c/craft_patch.py` |
+| `fuzz/make_corpus.py` | 51 deterministic seeds: PatchGen patches and every COPY/ADD case of `c/craft_patch.py` up to 64 KiB |
 | `fuzz/run_fuzz.sh` | Replays the seeds without libFuzzer, or fuzzes for N seconds with clang's libFuzzer |
 | `run_all.sh` | Every test suite, as CI runs them (except valgrind) |
 
@@ -40,7 +40,7 @@ POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
 Current counts: 140 pytest, 86 C unit checks, 142 C integration cases, 32 fault
-checks (20,882 corrupt patches and 160 power-loss cases), 48 fuzz seeds replayed,
+checks (20,882 corrupt patches and 160 power-loss cases), 51 fuzz seeds replayed,
 3 example self-tests. Counted with the `lz4` and `tflite` packages and
 `arm-none-eabi-gcc` installed; without the compiler the 10 budget tests skip.
 

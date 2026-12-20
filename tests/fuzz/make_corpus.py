@@ -15,6 +15,7 @@ Usage: make_corpus.py <out_dir>
 License: Apache-2.0
 """
 
+import importlib.util
 import os
 import random
 import re
@@ -51,9 +52,10 @@ def pairs() -> Iterator[Tuple[str, bytes, bytes, List[str]]]:
     yield "edits", base, target, ["--req-arena", "4096", "--tflm-abi", "3"]
     yield "growth", base, base + rnd(500, 54), []
     yield "shrink", base, base[:1800], []
-    lz4 = bytearray(base)
-    lz4[500:2100] = (b"weights:" + bytes(range(24))) * 50
-    yield "lz4", base, bytes(lz4), ["--lz4", "--lz4-window", "4096"]
+    if importlib.util.find_spec("lz4") is not None:  # PatchGen refuses --lz4 without it
+        lz4 = bytearray(base)
+        lz4[500:2100] = (b"weights:" + bytes(range(24))) * 50
+        yield "lz4", base, bytes(lz4), ["--lz4", "--lz4-window", "4096"]
     models = os.path.join(ROOT, "examples", "posix")
     with open(os.path.join(models, "base.tflite"), "rb") as f:
         model_base = f.read()
@@ -79,6 +81,11 @@ def seed(options: int, base: bytes, patch: bytes) -> bytes:
     return struct.pack("<BH", options, len(base)) + base + patch
 
 
+#: The largest crafted patch used as a seed. Larger ones (the 16.8 MB LZ4
+#: length-wrap patches) would make libFuzzer read and mutate megabytes per run.
+MAX_SEED = 64 * 1024
+
+
 def crafted_cases() -> List[str]:
     """The COPY/ADD-format cases craft_patch.py documents."""
     return re.findall(r"^\s+(ca-[a-z0-9-]+)\s", craft_patch.__doc__ or "", re.M)
@@ -98,9 +105,12 @@ def main() -> None:
             count += 1
     base = rnd(8000, 61)
     for case in crafted_cases():
+        patch = craft_patch.craft(case, base, SLOT)
+        if len(patch) > MAX_SEED:
+            continue  # run_core_tests.sh applies it; as a seed it slows every run
         opts = 0 if case == "ca-patch-crc" else RECRC
         with open(os.path.join(out, case), "wb") as f:
-            f.write(seed(opts, base, craft_patch.craft(case, base, SLOT)))
+            f.write(seed(opts, base, patch))
         count += 1
     print(f"make_corpus: {count} seeds in {out}")
 
