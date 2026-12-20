@@ -27,9 +27,14 @@ const tmd_ports_t* tmd_ports(void) { return NULL; }
 const tmd_layout_t* tmd_layout(void) { return NULL; }
 
 static int g_pass = 0, g_fail = 0;
-#define CHECK(cond, msg) do {                                  \
-    if (cond) { g_pass++; }                                    \
-    else { g_fail++; printf("  [FAIL] %s\n", (msg)); }         \
+#define CHECK(cond, msg) \
+  do { \
+    if (cond) { \
+      g_pass++; \
+    } else { \
+      g_fail++; \
+      printf("  [FAIL] %s\n", (msg)); \
+    } \
   } while (0)
 
 /* ---- mock flash for tmd_rle_decode_write ------------------------------- */
@@ -109,8 +114,16 @@ static void test_guardrails(void) {
   CHECK(tmd_check_guardrails(&m) == TMD_STATUS_ERR_GUARDRAIL, "guard io mismatch");
 }
 
-static bool verify_accept(const uint8_t* p, size_t n) { (void)p; (void)n; return true; }
-static bool verify_reject(const uint8_t* p, size_t n) { (void)p; (void)n; return false; }
+static bool verify_accept(const uint8_t* p, size_t n) {
+  (void)p;
+  (void)n;
+  return true;
+}
+static bool verify_reject(const uint8_t* p, size_t n) {
+  (void)p;
+  (void)n;
+  return false;
+}
 
 static void test_verify_sig(void) {
   tmd_ports_t P;
@@ -119,11 +132,9 @@ static void test_verify_sig(void) {
   CHECK(tmd_verify_sig(&P, dummy, 4) == TMD_STATUS_ERR_SIGNATURE,
         "verify_sig no-verifier rejects (fail-closed)");
   P.verify_patch = verify_reject;
-  CHECK(tmd_verify_sig(&P, dummy, 4) == TMD_STATUS_ERR_SIGNATURE,
-        "verify_sig reject");
+  CHECK(tmd_verify_sig(&P, dummy, 4) == TMD_STATUS_ERR_SIGNATURE, "verify_sig reject");
   P.verify_patch = verify_accept;
-  CHECK(tmd_verify_sig(&P, dummy, 4) == TMD_STATUS_OK,
-        "verify_sig accept");
+  CHECK(tmd_verify_sig(&P, dummy, 4) == TMD_STATUS_OK, "verify_sig accept");
 }
 
 int main(void) {

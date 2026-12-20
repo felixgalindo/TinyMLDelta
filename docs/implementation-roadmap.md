@@ -95,7 +95,7 @@ M1 is done when format-v2 patches pass both.
 | 3.1 | **Re-run the S1–S4 scenarios with the fixed PatchGen and commit the results** | Trained ResNet-8, float32 and int8, with bsdiff and detools baselines. |
 | 3.2 | **Replace the README headline** | Show best case (head-only), typical (fine-tune) and worst case (full re-quantization), and say when a delta does not pay off. |
 | 3.3 | **Correct the README claims** | Flash wear in A/B mode; where the UNO Q demo applies the patch; journaling; the "On the roadmap" list, which this document replaces. Add the storage budget (two slots plus patch staging), which the README does not state. |
-| 3.4 | **Publish measured footprint** | Code size per config and peak stack, from a committed script. First measurement, with `arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -std=c99 -Iruntime/include -c runtime/src/tinymldelta_core.c` then `arm-none-eabi-size -A`: code (`.text`) is 912 B with `-DTMD_FEAT_LOG=0`; 1,552 B plus a 4,096 B static window in `.bss` with `-DTMD_FEAT_LOG=0 -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1`; 2,340 B plus 2,623 B of log strings in `.rodata` with the current defaults (logging on). Logging should default to off. |
+| 3.4 | **Publish measured footprint** | Code size per config and peak stack, from a committed script. First measurement, from `tests/size/measure_size.sh`: code (`.text`) is 912 B with `-DTMD_FEAT_LOG=0`; 1,552 B plus a 4,096 B static window in `.bss` with `-DTMD_FEAT_LOG=0 -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1`; 2,340 B plus 2,623 B of log strings in `.rodata` with the current defaults (logging on). Logging should default to off. |
 | 3.5 | **Diagrams** | See the diagram section below. |
 
 ## M4 — Zephyr reference on a constrained link
