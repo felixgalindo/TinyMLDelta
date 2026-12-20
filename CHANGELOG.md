@@ -17,12 +17,14 @@ and releases will be tagged with a stated wire-format compatibility policy
   `tmd_apply()` applies COPY/ADD patches only, and with `TMD_FEAT_VERIFY_SIG`
   refuses every patch, because `verify_patch()` takes the patch in memory. The
   POSIX demo applies its patch from the file this way.
-- Tests for it. The C integration tests apply every COPY/ADD case, the crafted
-  rejections, a guardrail and an update sequence from a source that returns
-  pieces of 1, 7 and 1,025 bytes; fail a read in the header, the CRC pass and
-  the build, then apply the patch again; and build the core with a 7-byte
-  read buffer and with signature verification. The harness checks that every
-  read lies within the patch. The fuzz target applies an input both ways
+- Tests for it. The C integration tests apply PatchGen's COPY/ADD cases (at
+  write block 8) from a source that returns pieces of 1, 7 and 1,025 bytes, and
+  every crafted COPY/ADD rejection, a guardrail, required metadata and an update
+  sequence from one that returns pieces of 7 or 1; fail a read in the header,
+  the CRC pass and the build, then apply the patch again; and build the core
+  with a 7-byte read buffer and with signature verification. The other cases,
+  and the fault-injection tests, apply from memory only. The harness checks that
+  every read lies within the patch. The fuzz target applies an input both ways
   (option bit 3) and requires the same status and slot bytes. Unit tests
   cover the reader.
 

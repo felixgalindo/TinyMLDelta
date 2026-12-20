@@ -398,7 +398,7 @@ static bool tmd_writer_put(tmd_writer_t* w, const uint8_t* src, uint32_t len) {
 }
 #endif
 
-/** @brief Append the next @p len bytes of the patch, read straight into the buffer. */
+/** @brief Append the next @p len bytes of the patch, copied from the reader's buffer. */
 static bool tmd_writer_take(tmd_writer_t* w, tmd_rd_t* r, uint32_t len) {
   while (len > 0) {
     uint32_t n = 0;

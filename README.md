@@ -145,9 +145,11 @@ What it does not do:
 - A/B slot atomic updates
 - Applying a patch from RAM (`tmd_apply_patch_from_memory()`) or from storage
   the core reads through a callback, a `TMD_READ_SZ` buffer at a time
-  (`tmd_apply()`). The C tests apply every COPY/ADD case both ways, with the
-  callback returning as little as one byte a read; the POSIX demo reads its
-  patch from a file this way.
+  (`tmd_apply()`). The C tests apply PatchGen's COPY/ADD cases (at write block
+  8) and every crafted COPY/ADD rejection both ways, with the callback returning
+  as little as one byte a read; other cases, including the fault-injection tests
+  and the restarts after a flash failure, apply from memory only. The POSIX
+  demo reads its patch from a file this way.
 - Power-loss safety: the running model's slot is never written, the slot flips
   only after the new one passes the target digest check (skipped only by
   `TMD_NO_CHECK` builds and by patches with no digest), and an interrupted
