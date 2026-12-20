@@ -85,3 +85,28 @@ def test_without_check_only_reports(tmp_path):
     res = measure(budget=budget_file(tmp_path, **sizes))
     assert res.returncode == 0, res.stderr
     assert "| defaults |" in res.stdout
+
+
+def test_missing_size_tool_fails():
+    """Without the size tool every size would read as 0 and pass the budget."""
+    env = dict(os.environ, CROSS_SIZE="/nonexistent/arm-none-eabi-size")
+    res = subprocess.run([SCRIPT, "--check"], capture_output=True, text=True, env=env, check=False)
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert "/nonexistent/arm-none-eabi-size not found" in res.stderr
+
+
+@pytest.mark.parametrize(
+    "extra,why",
+    [
+        ("defaults 100", "defaults has 2 budgets"),
+        ("defaults 1k", "'1k' is not a whole number of bytes"),
+        ("defaults", "'defaults' needs one budget"),
+    ],
+    ids=["repeated", "not-a-number", "missing-number"],
+)
+def test_malformed_budget_file_fails(tmp_path, extra, why):
+    path = budget_file(tmp_path, **{name: 100000 for name in CONFIGS})
+    path.write_text(path.read_text() + extra + "\n")
+    res = measure("--check", budget=path)
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert why in res.stderr

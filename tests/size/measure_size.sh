@@ -46,6 +46,31 @@ if ! command -v "$CROSS_CC" >/dev/null 2>&1; then
   echo "error: $CROSS_CC not found (install the Arm GNU toolchain or set CROSS_CC)" >&2
   exit 2
 fi
+if ! command -v "$CROSS_SIZE" >/dev/null 2>&1; then
+  echo "error: $CROSS_SIZE not found (set CROSS_SIZE to the toolchain's size tool)" >&2
+  exit 2
+fi
+
+# With --check, every budget line must be one configuration and one whole
+# number of bytes, and each configuration may appear once.
+if [ "$CHECK" = 1 ]; then
+  bad=0
+  while read -r bid bval brest; do
+    case "$bid" in "" | "#"*) continue ;; esac
+    if [ -z "$bval" ] || [ -n "$brest" ]; then
+      echo "measure_size: $BUDGET_FILE: '$bid' needs one budget, a whole number of bytes" >&2
+      bad=1
+    elif ! [[ "$bval" =~ ^[0-9]+$ ]]; then
+      echo "measure_size: $BUDGET_FILE: '$bval' is not a whole number of bytes" >&2
+      bad=1
+    fi
+  done <"$BUDGET_FILE"
+  for dup in $(awk '$1 !~ /^#/ && NF { n[$1]++ } END { for (k in n) if (n[k] > 1) print k ":" n[k] }' "$BUDGET_FILE"); do
+    echo "measure_size: $BUDGET_FILE: ${dup%%:*} has ${dup#*:} budgets" >&2
+    bad=1
+  done
+  [ "$bad" = 0 ] || exit 2
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -75,12 +100,19 @@ while IFS='|' read -r id name defines; do
   "$CROSS_CC" $TARGET_CFLAGS $TMD_WARN_CFLAGS $defines -I "$ROOT/runtime/include" \
     -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/core.o"
   # Sum each kind of section from `size -A`, which lists them one per line.
-  read -r text rodata data bss < <("$CROSS_SIZE" -A "$WORK/core.o" | awk '
+  # The tool runs in a plain command substitution, so set -e stops the script
+  # if it fails; a size of 0 is an error too, never "within budget".
+  sections="$("$CROSS_SIZE" -A "$WORK/core.o")"
+  read -r text rodata data bss < <(printf '%s\n' "$sections" | awk '
     $1 ~ /^\.text/   { t += $2 }
     $1 ~ /^\.rodata/ { r += $2 }
     $1 ~ /^\.data/   { d += $2 }
     $1 ~ /^\.bss/    { b += $2 }
     END { print t + 0, r + 0, d + 0, b + 0 }')
+  if [ "$text" -le 0 ]; then
+    echo "measure_size: $CROSS_SIZE reported no .text for $id" >&2
+    exit 2
+  fi
   budget="$(budget_for "$id")"
   printf '| %s | %s | %s | %s | %s | %s | %s | `%s` |\n' "$id" "$name" "$text" \
     "${budget:-none}" "$rodata" "$data" "$bss" "${defines:-(none)}"

@@ -27,7 +27,7 @@ can be reproduced locally.
 | `lint/run_lint.sh` | Format check (clang-format, ruff format), ruff, mypy, clang-tidy and cppcheck |
 | `size/measure_size.sh` | Core code size on Cortex-M4 per feature configuration; `--check` fails over `size/budget.txt` |
 | `size/budget.txt` | The largest allowed code size of each configuration: 2,048 B for the defaults and 2,560 B with LZ4, today's size plus about 15% for the others |
-| `python/test_size_budget.py` | The budget check: within the committed budget, over it, a configuration without one, an unknown one (needs `arm-none-eabi-gcc`) |
+| `python/test_size_budget.py` | The budget check: within the committed budget, over it, a configuration without one, an unknown one, a missing size tool, and a malformed budget file (needs `arm-none-eabi-gcc`) |
 | `fuzz/fuzz_apply.cpp` | libFuzzer target on the apply entry point (NOR port, default features and LZ4). Input: options, base, patch; an option recomputes the trailer CRC. Aborts on a failed slot check, a flash call the port refused, an unknown status, or a success whose slot does not match the target digest |
 | `fuzz/make_corpus.py` | 48 deterministic seeds: PatchGen patches and every COPY/ADD case of `c/craft_patch.py` |
 | `fuzz/run_fuzz.sh` | Replays the seeds without libFuzzer, or fuzzes for N seconds with clang's libFuzzer |
@@ -39,10 +39,10 @@ exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
 POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
-Current counts: 136 pytest, 86 C unit checks, 142 C integration cases, 32 fault
+Current counts: 140 pytest, 86 C unit checks, 142 C integration cases, 32 fault
 checks (20,882 corrupt patches and 160 power-loss cases), 48 fuzz seeds replayed,
 3 example self-tests. Counted with the `lz4` and `tflite` packages and
-`arm-none-eabi-gcc` installed; without the compiler the 6 budget tests skip.
+`arm-none-eabi-gcc` installed; without the compiler the 10 budget tests skip.
 
 ## Run locally
 
