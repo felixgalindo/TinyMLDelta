@@ -247,6 +247,9 @@ static bool sync_parent_dir(const char* path) {
  *      after a power loss the marker holds the old value or the new one;
  *   3. the directory is synced, so the rename itself is on disk before this
  *      returns true.
+ * On macOS fsync() hands the data to the drive but does not flush the
+ * drive's own cache (that takes fcntl(F_FULLFSYNC)), so there "on disk"
+ * holds against a crash of the OS, not a power cut.
  */
 static bool posix_set_active_slot(uint8_t idx) {
   char tmp[1024];

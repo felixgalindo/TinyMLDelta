@@ -87,7 +87,8 @@ update type, and bsdiff is smallest but **not MCU-deployable**.
 - CRC32 per-chunk integrity
 - A/B slot atomic updates
 - Power-loss safety: the running model's slot is never written, the slot flips
-  only after the new one passes the target digest check, and an interrupted
+  only after the new one passes the target digest check (skipped only by
+  `TMD_NO_CHECK` builds and by patches with no digest), and an interrupted
   update is simply applied again
 - Arduino UNO Q (STM32U585 + Zephyr)
 - STM32L4 bare-metal port, tested on a SensorTile (STM32L476JG), in [`examples/stm32l4_sensortile/`](examples/stm32l4_sensortile/README.md)

@@ -44,7 +44,8 @@ and releases will be tagged with a stated wire-format compatibility policy
   write blocks in increasing address order, padding the last block with 0xFF.
   Each block is programmed once, so NOR flash needs no page cache in the port.
 - Every apply reads the built slot back and checks the target digest before
-  the flip; a mismatch returns `TMD_STATUS_ERR_INTEGRITY`. A `target_len`
+  the flip; a mismatch returns `TMD_STATUS_ERR_INTEGRITY`. `TMD_NO_CHECK`
+  builds and patches with no digest (algo 0) skip it. A `target_len`
   larger than the slot is rejected before anything is written. The Python
   reference applier checks both digests too.
 - `TMD_FEAT_LOG` defaults to 0. The log strings were larger than the rest of

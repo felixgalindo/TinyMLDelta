@@ -153,8 +153,11 @@ typedef struct {
 
   bool (*set_active_slot)(uint8_t idx);
       /**< Make slot idx the active one. The core calls it once per apply, after
-           the inactive slot is built and has passed the target digest check,
-           so at that moment both slots hold a complete model. The core never
+           the inactive slot is built and has passed the target digest check
+           (which TMD_NO_CHECK builds and patches with no digest, algo 0,
+           skip), so at that moment both slots hold a complete model. The
+           core reads the slot back through flash_read() for that check, so a
+           port that caches writes must make reads see flash. The core never
            writes the active slot.
            The flip contract:
              - A true return means the new value is stored durably.
