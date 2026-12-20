@@ -119,7 +119,7 @@ needs **both** slots sized for the *largest* model in the envelope, not today's.
                                 / TMD_SECTOR_SZ) * TMD_SECTOR_SZ)  /* sector-aligned */
 ```
 
-- **Guidance:** flash budget ≈ `2 × TMD_SLOT_BYTES + journal sector + firmware`.
+- **Guidance:** flash budget ≈ `2 × TMD_SLOT_BYTES + slot-marker storage + patch staging + firmware`.
   Pick `TMD_MAX_MODEL_BYTES` from your roadmap, not your current model, so you
   don't have to re-lay-out flash later.
 - **Enforcement (suggested addition):** declare the slot capacity so PatchGen can

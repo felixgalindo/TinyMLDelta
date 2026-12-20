@@ -59,12 +59,10 @@ def copy_shared(dst, src):
 
 
 def main():
-    rng = np.random.default_rng(0)
     base = build_resnet8(num_classes=10, input_shape=(32, 32, 3))
     base_tfl = to_tflite_float32(base)
     bw = base.get_weights()
 
-    rep = rng.random((8, 32, 32, 3)).astype("float32")  # unused for float32
     rows = []
 
     def run(name, target_model, note):
@@ -73,11 +71,23 @@ def main():
         tgt_tfl = to_tflite_float32(target_model)
         r = measure(base_tfl, tgt_tfl)
         ratio = r["tmd_ratio"]
-        rows.append((name, frac, len(base_tfl), len(tgt_tfl),
-                     r["tmd_bytes"], ratio, r["gzip_full_bytes"], note))
-        print(f"  {name:12s} shared_w={frac*100:5.1f}%  "
-              f"base={len(base_tfl):>6d}B target={len(tgt_tfl):>6d}B  "
-              f"byte_patch={r['tmd_bytes']:>7d}B ({ratio*100:5.1f}%)  {note}")
+        rows.append(
+            (
+                name,
+                frac,
+                len(base_tfl),
+                len(tgt_tfl),
+                r["tmd_bytes"],
+                ratio,
+                r["gzip_full_bytes"],
+                note,
+            )
+        )
+        print(
+            f"  {name:12s} shared_w={frac*100:5.1f}%  "
+            f"base={len(base_tfl):>6d}B target={len(tgt_tfl):>6d}B  "
+            f"byte_patch={r['tmd_bytes']:>7d}B ({ratio*100:5.1f}%)  {note}"
+        )
 
     print("Architecture-change vs. byte-level delta (ResNet-8, float32):\n")
 
@@ -114,22 +124,35 @@ def _build_widened(filters):
     """ResNet-8 with the final residual stack widened to `filters`."""
     from tensorflow import keras
     from tensorflow.keras import layers
+
     inp = keras.Input((32, 32, 3))
-    x = layers.ReLU()(layers.BatchNormalization()(
-        layers.Conv2D(16, 3, padding="same", use_bias=False)(inp)))
-    y = layers.ReLU()(layers.BatchNormalization()(
-        layers.Conv2D(16, 3, padding="same", use_bias=False)(x)))
+    x = layers.ReLU()(
+        layers.BatchNormalization()(layers.Conv2D(16, 3, padding="same", use_bias=False)(inp))
+    )
+    y = layers.ReLU()(
+        layers.BatchNormalization()(layers.Conv2D(16, 3, padding="same", use_bias=False)(x))
+    )
     y = layers.BatchNormalization()(layers.Conv2D(16, 3, padding="same", use_bias=False)(y))
     x = layers.ReLU()(layers.Add()([x, y]))
-    y = layers.ReLU()(layers.BatchNormalization()(
-        layers.Conv2D(32, 3, strides=2, padding="same", use_bias=False)(x)))
+    y = layers.ReLU()(
+        layers.BatchNormalization()(
+            layers.Conv2D(32, 3, strides=2, padding="same", use_bias=False)(x)
+        )
+    )
     y = layers.BatchNormalization()(layers.Conv2D(32, 3, padding="same", use_bias=False)(y))
-    sc = layers.BatchNormalization()(layers.Conv2D(32, 1, strides=2, padding="same", use_bias=False)(x))
+    sc = layers.BatchNormalization()(
+        layers.Conv2D(32, 1, strides=2, padding="same", use_bias=False)(x)
+    )
     x = layers.ReLU()(layers.Add()([sc, y]))
-    y = layers.ReLU()(layers.BatchNormalization()(
-        layers.Conv2D(filters, 3, strides=2, padding="same", use_bias=False)(x)))
+    y = layers.ReLU()(
+        layers.BatchNormalization()(
+            layers.Conv2D(filters, 3, strides=2, padding="same", use_bias=False)(x)
+        )
+    )
     y = layers.BatchNormalization()(layers.Conv2D(filters, 3, padding="same", use_bias=False)(y))
-    sc = layers.BatchNormalization()(layers.Conv2D(filters, 1, strides=2, padding="same", use_bias=False)(x))
+    sc = layers.BatchNormalization()(
+        layers.Conv2D(filters, 1, strides=2, padding="same", use_bias=False)(x)
+    )
     x = layers.ReLU()(layers.Add()([sc, y]))
     x = layers.GlobalAveragePooling2D()(x)
     out = layers.Dense(10, name="classifier_head")(x)
