@@ -34,7 +34,8 @@ INC="-I$ROOT/runtime/include -I$HERE/ports"
 # Every binary links the core with LZ4 on. Otherwise nor has the core's default
 # features, as a NOR port builds it (COPY/ADD, positional chunks compiled out);
 # the others add positional chunks, logging, no CRC32, required metadata, a
-# 7-byte patch read buffer, signature verification, or (rampos) no COPY/ADD.
+# 7-byte patch read buffer, signature verification, the operator check, or
+# (rampos) no COPY/ADD.
 FEATS="-DTMD_FEAT_LZ4TINY=1"
 build() {  # build <name> <extra -D flags...>: core + harness -> $WORK/<name>/core_apply
   local name=$1
@@ -53,7 +54,8 @@ echo "[build] core + harness: NOR-flash port with the default features; RAM port
 echo "        chunks and logging; NOR-flash port with positional chunks; RAM port with positional"
 echo "        chunks and CRC32 compiled out; RAM port with positional chunks only (no COPY/ADD);"
 echo "        NOR-flash port that requires the REQ_ARENA_BYTES and TFLM_ABI metadata; NOR-flash"
-echo "        port with a 7-byte patch read buffer; NOR-flash port with signature verification"
+echo "        port with a 7-byte patch read buffer; NOR-flash port with signature verification;"
+echo "        NOR-flash port with the operator check"
 build nor -DTMD_TEST_PORT_NOR
 build ram -DTMD_FEAT_LOG=1 -DTMD_FEAT_LEGACY_CHUNKS=1
 build norlegacy -DTMD_TEST_PORT_NOR -DTMD_FEAT_LEGACY_CHUNKS=1
@@ -62,6 +64,7 @@ build rampos -DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1
 build norreq -DTMD_TEST_PORT_NOR -DTMD_REQUIRE_META=0x06
 build norread7 -DTMD_TEST_PORT_NOR -DTMD_READ_SZ=7
 build norsig -DTMD_TEST_PORT_NOR -DTMD_FEAT_VERIFY_SIG=1
+build norops -DTMD_TEST_PORT_NOR -DTMD_FEAT_OPSET_LIST=1
 
 pass=0
 fail=0
@@ -305,6 +308,26 @@ check "signature check, from memory (nor)" norsig "$WORK/targetA.bin" \
   "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
 check "signature check, staged: refused (nor)" norsig "" --expect SIGNATURE --no-writes \
   --source staged:7 "$WORK/baseA.bin" "$WORK/patchA.tmd" "$O" "$SLOT"
+
+echo "[operators] TMD_FEAT_OPSET_LIST with the test port's stand-in check"
+# The port runs CONV_2D (3) up to version 5 and FULLY_CONNECTED (9) up to 12
+# (ports/tmd_port_nor.h). A refused list is refused before anything is written.
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/ops_ok.tmd" --opset-list 3:5,9:12
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/ops_more.tmd" --opset-list 3:1,9:1,22:1
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/ops_new.tmd" --opset-list 3:5,9:13
+check "operators the firmware runs (nor, write block 8)" norops "$WORK/targetA.bin" \
+  --write-block 8 "$WORK/baseA.bin" "$WORK/ops_ok.tmd" "$O" "$SLOT"
+check "operators the firmware runs, staged in pieces of 1 (nor)" norops "$WORK/targetA.bin" \
+  --source staged:1 "$WORK/baseA.bin" "$WORK/ops_ok.tmd" "$O" "$SLOT"
+check "an operator the firmware lacks (nor)" norops "" --expect GUARDRAIL --no-writes \
+  "$WORK/baseA.bin" "$WORK/ops_more.tmd" "$O" "$SLOT"
+check "an operator the firmware lacks, staged in pieces of 7 (nor)" norops "" \
+  --expect GUARDRAIL --no-writes --source staged:7 "$WORK/baseA.bin" "$WORK/ops_more.tmd" \
+  "$O" "$SLOT"
+check "an operator version newer than the firmware's (nor)" norops "" --expect GUARDRAIL \
+  --no-writes "$WORK/baseA.bin" "$WORK/ops_new.tmd" "$O" "$SLOT"
+check "an operator list, check compiled out: skipped (nor)" nor "$WORK/targetA.bin" \
+  "$WORK/baseA.bin" "$WORK/ops_more.tmd" "$O" "$SLOT"
 
 echo "[malformed] crafted COPY/ADD patches (nor)"
 # Crafted patches (craft_patch.py ca-*). Header, length and whole-patch CRC

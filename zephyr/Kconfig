@@ -60,6 +60,14 @@ config TINYMLDELTA_VERIFY_BASE
 	bool "Check the active slot against the patch's base digest (TMD_FEAT_VERIFY_BASE)"
 	default y
 
+config TINYMLDELTA_OPSET_LIST
+	bool "Check the operators a patch lists (TMD_FEAT_OPSET_LIST)"
+	help
+	  A patch that carries an OPSET_LIST tag (PatchGen --opset-list) is
+	  applied only if tmd_zephyr_op_supported(), which the application
+	  defines, accepts every operator and version in it. With TFLM, it can
+	  ask the application's op resolver.
+
 config TINYMLDELTA_VERIFY_SIG
 	bool "Require a patch signature check (TMD_FEAT_VERIFY_SIG)"
 	help

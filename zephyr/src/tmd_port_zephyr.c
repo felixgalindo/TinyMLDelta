@@ -144,6 +144,9 @@ static const tmd_ports_t g_ports = {
 #if TMD_FEAT_VERIFY_SIG
     .verify_patch = tmd_zephyr_verify_patch,
 #endif
+#if TMD_FEAT_OPSET_LIST
+    .op_supported = tmd_zephyr_op_supported,
+#endif
     .get_active_slot = port_get_active_slot,
     .set_active_slot = port_set_active_slot,
 #if TMD_FEAT_LOG

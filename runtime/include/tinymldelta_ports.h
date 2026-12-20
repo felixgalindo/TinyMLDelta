@@ -147,6 +147,19 @@ typedef struct {
            SUIT/COSE standards track). Required when TMD_FEAT_VERIFY_SIG=1. */
 #endif
 
+#if TMD_FEAT_OPSET_LIST
+  bool (*op_supported)(uint16_t builtin_code, uint8_t version);
+      /**< True when the firmware runs TFLite builtin operator builtin_code
+           (tflite::BuiltinOperator) at this version. The core asks once per
+           entry of a patch's OPSET_LIST tag, before writing anything, and
+           refuses the patch (TMD_STATUS_ERR_GUARDRAIL) at the first false.
+           With TFLM, FindOp() on the application's op resolver answers the
+           code; TFLM kernels do not check versions, so compare the version
+           with the newest the firmware's TFLM release runs, or ignore it.
+           Custom operators all share code 32 (CUSTOM). Required when the
+           patch carries the tag: without it such patches are refused. */
+#endif
+
   /* -------------------- Slot switching -------------------- */
   uint8_t (*get_active_slot)(void);
       /**< Return current active model slot: 0 = A, 1 = B. */

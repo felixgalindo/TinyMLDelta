@@ -181,6 +181,30 @@ ZTEST(tinymldelta_apply, test_layout_comes_from_the_devicetree) {
                "the flash writes single bytes: alignment is untested");
 }
 
+#if TMD_FEAT_OPSET_LIST
+/* The application's answer, as the port asks it: CONV_2D (3) up to version
+ * g_conv_max, FULLY_CONNECTED (9) up to version 12. The fixture's patch lists
+ * CONV_2D at version 5 and FULLY_CONNECTED at 12. */
+static uint8_t g_conv_max;
+bool tmd_zephyr_op_supported(uint16_t builtin_code, uint8_t version) {
+  return (builtin_code == 3u && version <= g_conv_max) ||
+         (builtin_code == 9u && version <= 12u);
+}
+
+ZTEST(tinymldelta_apply, test_operator_list_is_checked) {
+  stage(tmd_fixture_patch_ops, sizeof(tmd_fixture_patch_ops));
+  g_conv_max = 4;
+  zassert_equal(tmd_zephyr_apply_staged(sizeof(tmd_fixture_patch_ops)),
+                TMD_STATUS_ERR_GUARDRAIL);
+  zassert_equal(active_slot(), 0);
+  zassert_true(area_erased(FIXED_PARTITION_ID(tmd_slot_b)), "refused before any write");
+  g_conv_max = 5;
+  zassert_equal(tmd_zephyr_apply_staged(sizeof(tmd_fixture_patch_ops)), TMD_STATUS_OK);
+  zassert_equal(active_slot(), 1);
+  zassert_true(area_holds(FIXED_PARTITION_ID(tmd_slot_b), tmd_fixture_target, MODEL_LEN));
+}
+#endif
+
 static void report(const char* line) { printk("  %s\n", line); }
 
 /* A stored slot that is not one byte of 0 or 1 is an error, not slot 0:

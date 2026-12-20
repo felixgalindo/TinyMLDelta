@@ -115,7 +115,7 @@ def test_each_option_sets_the_macro_its_prompt_names():
     """A swapped mapping, TMD_FEAT_RLE from the COPY/ADD option say, fails here
     even when the two defaults agree."""
     pairs = cmake_mappings()
-    assert len(pairs) == 16, pairs
+    assert len(pairs) == 17, pairs
     prompts = kconfig_prompts()
     for option, macro in pairs:
         assert prompts[option].endswith(f"({macro})"), (option, macro, prompts[option])

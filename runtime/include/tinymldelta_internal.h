@@ -135,11 +135,14 @@ typedef struct __attribute__((packed)) {
  *   TMD_META_TFLM_ABI        — TFLite schema version of the target model
  *   TMD_META_OPSET_HASH      — hash of builtin operator usage
  *   TMD_META_IO_HASH         — hash of the model’s tensor shapes + dtypes
+ *   TMD_META_OPSET_LIST      — the operators the model uses, with versions
+ *                              (interpreted with TMD_FEAT_OPSET_LIST only)
  *
- * Each must have exactly the value length below and appear at most once, and
- * the block must end at meta_len; otherwise the core rejects the patch with
- * TMD_STATUS_ERR_HDR. Other tags are skipped. Firmware can require any tag
- * from 1 to 31 (TMD_REQUIRE_META in tinymldelta_config.h).
+ * Each must have exactly the value length below (OPSET_LIST: a multiple of
+ * 3) and appear at most once, and the block must end at meta_len; otherwise
+ * the core rejects the patch with TMD_STATUS_ERR_HDR. Other tags are
+ * skipped. Firmware can require any tag from 1 to 31 (TMD_REQUIRE_META in
+ * tinymldelta_config.h).
  *
  * Tags >= TMD_META_VENDOR_BEGIN are vendor/user-defined and ignored by core
  * unless a port specifically interprets them.
@@ -150,6 +153,10 @@ enum {
   TMD_META_TFLM_ABI = 0x02, /**< u16 — required TFLM ABI/schema. */
   TMD_META_OPSET_HASH = 0x03, /**< u32 — builtin operator set hash. */
   TMD_META_IO_HASH = 0x04, /**< u32 — tensor I/O signature hash. */
+  /** One [builtin code u16][version u8] entry per operator the model uses
+   *  (TFLite BuiltinOperator and OperatorCode.version); PatchGen writes them
+   *  in increasing code order. */
+  TMD_META_OPSET_LIST = 0x07,
 
   /** Vendor or platform-specific TLVs begin here. */
   TMD_META_VENDOR_BEGIN = 0x80,

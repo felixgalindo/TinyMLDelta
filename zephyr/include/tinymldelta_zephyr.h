@@ -69,6 +69,15 @@ const struct flash_area* tmd_zephyr_slot_area(uint8_t slot);
 bool tmd_zephyr_verify_patch(const uint8_t* patch, size_t patch_len);
 #endif
 
+#if TMD_FEAT_OPSET_LIST
+/**
+ * @brief Whether the firmware runs TFLite builtin operator @p builtin_code at
+ *        @p version, defined by the application when
+ *        CONFIG_TINYMLDELTA_OPSET_LIST is set (tmd_ports_t.op_supported).
+ */
+bool tmd_zephyr_op_supported(uint16_t builtin_code, uint8_t version);
+#endif
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

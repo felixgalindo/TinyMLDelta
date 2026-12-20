@@ -211,6 +211,10 @@ typedef struct {
   uint32_t opset_hash;
   uint32_t io_hash;
   uint16_t tflm_abi;
+#if TMD_FEAT_OPSET_LIST
+  uint32_t ops_at; /**< patch offset of the OPSET_LIST value */
+  uint8_t ops_len; /**< its length in bytes */
+#endif
 } tmd_meta_state_t;
 
 /**
@@ -721,6 +725,17 @@ static tmd_status_t tmd_parse_meta(tmd_rd_t* r, tmd_meta_state_t* meta) {
     const uint8_t len = (uint8_t)(tl >> 8);
 
     const uint8_t want = tmd_meta_value_len(tag);
+#if TMD_FEAT_OPSET_LIST
+    if (tag == TMD_META_OPSET_LIST) {
+      /* Its entries are read again by tmd_check_ops(); here only its form. */
+      if (len % 3u != 0u || (meta->present & TMD_META_BIT(tag)) != 0u) {
+        TMD_LOG("TinyMLDelta: OPSET_LIST of %u bytes or repeated\n", (unsigned)len);
+        return TMD_STATUS_ERR_HDR;
+      }
+      meta->ops_at = r->pos;
+      meta->ops_len = len;
+    }
+#endif
     if (want == 0u) {
       TMD_LOG("TinyMLDelta: meta TLV skipped (tag=%u len=%u)\n", (unsigned)tag,
               (unsigned)len);
@@ -841,6 +856,46 @@ static tmd_status_t tmd_check_guardrails(const tmd_meta_state_t* meta) {
 #endif
   return TMD_STATUS_OK;
 }
+
+#if TMD_FEAT_OPSET_LIST
+/**
+ * @brief Ask the port about each operator in the patch's OPSET_LIST tag.
+ *
+ * Reads the entries again through @p r, at the offset tmd_parse_meta()
+ * recorded, and puts the reader's position and end back afterwards.
+ *
+ * @return TMD_STATUS_OK when the patch has no list or op_supported() accepts
+ *         every entry; TMD_STATUS_ERR_GUARDRAIL at the first entry it refuses,
+ *         or when the port has no op_supported(); TMD_STATUS_ERR_FLASH for a
+ *         failed read.
+ */
+static tmd_status_t tmd_check_ops(const tmd_ports_t* P, tmd_rd_t* r,
+                                  const tmd_meta_state_t* meta) {
+  if ((meta->present & TMD_META_BIT(TMD_META_OPSET_LIST)) == 0u) return TMD_STATUS_OK;
+  if (!P->op_supported) {
+    TMD_LOG("TinyMLDelta: OPSET_LIST present but no op_supported port\n");
+    return TMD_STATUS_ERR_GUARDRAIL;
+  }
+  const uint32_t pos = r->pos;
+  const uint32_t end = r->end;
+  r->pos = meta->ops_at;
+  r->end = meta->ops_at + meta->ops_len;
+  tmd_status_t st = TMD_STATUS_OK;
+  while (st == TMD_STATUS_OK && r->pos < r->end) {
+    uint32_t e = 0; /* builtin code, then version */
+    if (!tmd_rd_le(r, 3u, &e)) {
+      st = tmd_rd_status(r);
+    } else if (!P->op_supported((uint16_t)e, (uint8_t)(e >> 16))) {
+      TMD_LOG("TinyMLDelta: operator %u version %u not supported\n",
+              (unsigned)(e & 0xFFFFu), (unsigned)(e >> 16));
+      st = TMD_STATUS_ERR_GUARDRAIL;
+    }
+  }
+  r->pos = pos;
+  r->end = end;
+  return st;
+}
+#endif
 
 #if TMD_FEAT_VERIFY_SIG
 /**
@@ -1252,6 +1307,9 @@ static tmd_status_t tmd_apply_source(const tmd_patch_src_t* src, const uint8_t* 
 
   /* Guardrail checks. */
   st = tmd_check_guardrails(&meta);
+#if TMD_FEAT_OPSET_LIST
+  if (st == TMD_STATUS_OK) st = tmd_check_ops(P, &r, &meta);
+#endif
   if (st != TMD_STATUS_OK) {
     TMD_LOG("TinyMLDelta: guardrail check failed (%d)\n", (int)st);
     return st;

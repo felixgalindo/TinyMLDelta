@@ -311,6 +311,16 @@ static bool g_nor_verify(const uint8_t* patch, size_t patch_len) {
 }
 #endif
 
+#if TMD_FEAT_OPSET_LIST
+/* A stand-in for the firmware's operator check in builds with
+ * TMD_FEAT_OPSET_LIST: it runs CONV_2D (3) up to version 5 and
+ * FULLY_CONNECTED (9) up to version 12. tests/c/run_core_tests.sh writes
+ * operator lists on either side of that. */
+static bool g_nor_op_supported(uint16_t code, uint8_t version) {
+  return (code == 3u && version <= 5u) || (code == 9u && version <= 12u);
+}
+#endif
+
 // =============================================================================
 // Port struct + C linkage exports
 // =============================================================================
@@ -324,6 +334,9 @@ static const tmd_ports_t g_nor_ports = {
 #endif
 #if TMD_FEAT_VERIFY_SIG
     .verify_patch = g_nor_verify,
+#endif
+#if TMD_FEAT_OPSET_LIST
+    .op_supported = g_nor_op_supported,
 #endif
     .get_active_slot = g_nor_get_active,
     .set_active_slot = g_nor_set_active,

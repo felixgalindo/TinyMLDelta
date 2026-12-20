@@ -12,6 +12,7 @@
 #define TMD_FEAT_COPYADD        1
 #define TMD_FEAT_LEGACY_CHUNKS  1 /* the positional RLE helpers */
 #define TMD_FEAT_VERIFY_SIG     1
+#define TMD_FEAT_OPSET_LIST     1
 #define TMD_FIRMWARE_OPSET_HASH 0x1234abcdu
 #define TMD_ENFORCE_IO_HASH     1
 #define TMD_FIRMWARE_IO_HASH    0xdeadbeefu
@@ -568,6 +569,132 @@ static void test_guardrails(void) {
         "guard io 0 is compared, not taken as absent");
 }
 
+/* ---- operator list (TMD_FEAT_OPSET_LIST) -------------------------------- */
+
+/* The firmware in these tests runs CONV_2D (3) up to version 5,
+ * FULLY_CONNECTED (9) up to version 12, and operator 0x0102 at version 1. */
+static uint32_t g_op_calls;
+static bool op_supported(uint16_t code, uint8_t version) {
+  g_op_calls++;
+  return (code == 3u && version <= 5u) || (code == 9u && version <= 12u) ||
+         (code == 0x0102u && version == 1u);
+}
+
+/* Appends an OPSET_LIST TLV: count entries of [code u16][version u8]. */
+static void put_ops(uint8_t* buf, uint16_t* n, const uint16_t* codes,
+                    const uint8_t* versions, uint8_t count) {
+  uint8_t val[3 * 8];
+  for (uint8_t i = 0; i < count; ++i) {
+    val[3 * i] = (uint8_t)codes[i];
+    val[3 * i + 1] = (uint8_t)(codes[i] >> 8);
+    val[3 * i + 2] = versions[i];
+  }
+  put_tlv(buf, n, TMD_META_OPSET_LIST, val, (uint8_t)(3u * count));
+}
+
+/* Parses n bytes of metadata through a source that returns at most piece
+ * bytes a read (read number fail_at fails, 0 for none), then checks the
+ * patch's operator list against P. INTERNAL if the check moved the reader. */
+static tmd_status_t ops_check(const tmd_ports_t* P, const uint8_t* buf, uint16_t n,
+                              uint32_t piece, uint32_t fail_at) {
+  tmd_patch_src_t src;
+  tmd_rd_t r;
+  tmd_meta_state_t m;
+  piece_source(&src, buf, n, piece);
+  g_fail_at = fail_at;
+  tmd_rd_init(&r, &src);
+  tmd_status_t st = tmd_parse_meta(&r, &m);
+  if (st != TMD_STATUS_OK) return st;
+  const uint32_t pos = r.pos;
+  const uint32_t end = r.end;
+  g_op_calls = 0;
+  st = tmd_check_ops(P, &r, &m);
+  if (r.pos != pos || r.end != end) return TMD_STATUS_ERR_INTERNAL;
+  return st;
+}
+
+static void test_opset_list(void) {
+  const uint16_t codes[3] = {3, 9, 0x0102};
+  const uint8_t ok_v[3] = {5, 12, 1};
+  uint8_t buf[64];
+  uint16_t n = 0;
+  tmd_meta_state_t m;
+  tmd_ports_t P;
+  memset(&P, 0, sizeof(P));
+  P.op_supported = op_supported;
+
+  /* The tag's form: a whole number of 3-byte entries, at most once. */
+  for (uint8_t count = 0; count <= 3u; ++count) {
+    n = 0;
+    put_ops(buf, &n, codes, ok_v, count);
+    CHECK(parse_meta(buf, n, &m) == TMD_STATUS_OK &&
+              m.present == TMD_META_BIT(TMD_META_OPSET_LIST),
+          "ops list of 0 to 3 entries parsed");
+  }
+  const uint8_t val[4] = {3, 0, 1, 9};
+  for (uint8_t len = 1; len <= 4u; ++len) {
+    if (len == 3u) continue;
+    n = 0;
+    put_tlv(buf, &n, TMD_META_OPSET_LIST, val, len);
+    CHECK(parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR,
+          "ops list not a whole number of entries");
+  }
+  n = 0;
+  put_ops(buf, &n, codes, ok_v, 1);
+  put_ops(buf, &n, codes, ok_v, 1);
+  CHECK(parse_meta(buf, n, &m) == TMD_STATUS_ERR_HDR, "ops list twice");
+
+  /* Every operator within the firmware's: accepted, each asked about once. */
+  n = 0;
+  put_u16(buf, &n, TMD_META_TFLM_ABI, 3);
+  put_ops(buf, &n, codes, ok_v, 3);
+  put_u32(buf, &n, TMD_META_REQ_ARENA_BYTES, 64);
+  CHECK(ops_check(&P, buf, n, 64, 0) == TMD_STATUS_OK && g_op_calls == 3u,
+        "ops within the firmware's, codes little-endian");
+  CHECK(ops_check(&P, buf, n, 1, 0) == TMD_STATUS_OK && g_op_calls == 3u,
+        "ops within the firmware's, staged in pieces of 1");
+
+  /* An operator the firmware did not link. */
+  const uint16_t more[3] = {3, 22, 9};
+  const uint8_t more_v[3] = {1, 1, 1};
+  n = 0;
+  put_ops(buf, &n, more, more_v, 3);
+  CHECK(ops_check(&P, buf, n, 64, 0) == TMD_STATUS_ERR_GUARDRAIL,
+        "ops: an operator the firmware lacks");
+  CHECK(ops_check(&P, buf, n, 1, 0) == TMD_STATUS_ERR_GUARDRAIL,
+        "ops: an operator the firmware lacks, staged in pieces of 1");
+
+  /* An operator at a newer version than the firmware runs. */
+  const uint8_t new_v[3] = {5, 13, 1};
+  n = 0;
+  put_ops(buf, &n, codes, new_v, 3);
+  CHECK(ops_check(&P, buf, n, 64, 0) == TMD_STATUS_ERR_GUARDRAIL,
+        "ops: a version newer than the firmware's");
+
+  /* No list, or an empty one: nothing to check. */
+  n = 0;
+  put_u16(buf, &n, TMD_META_TFLM_ABI, 3);
+  CHECK(ops_check(&P, buf, n, 64, 0) == TMD_STATUS_OK && g_op_calls == 0u,
+        "ops: a patch without the list is not checked");
+  n = 0;
+  put_ops(buf, &n, codes, ok_v, 0);
+  CHECK(ops_check(&P, buf, n, 64, 0) == TMD_STATUS_OK && g_op_calls == 0u,
+        "ops: an empty list");
+
+  /* A list and no hook in the port: refused, as nothing can vouch for it. */
+  n = 0;
+  put_ops(buf, &n, codes, ok_v, 1);
+  P.op_supported = NULL;
+  CHECK(ops_check(&P, buf, n, 64, 0) == TMD_STATUS_ERR_GUARDRAIL,
+        "ops: a list and no op_supported hook");
+  P.op_supported = op_supported;
+
+  /* The parse skips the list's value, so in pieces of 1 its first byte is the
+   * third read; failing that read fails the check. */
+  CHECK(ops_check(&P, buf, n, 1, 3) == TMD_STATUS_ERR_FLASH,
+        "ops: a read failure in the list");
+}
+
 static bool verify_accept(const uint8_t* p, size_t n) {
   (void)p;
   (void)n;
@@ -609,6 +736,7 @@ int main(void) {
   test_parse_meta();
   test_required_meta();
   test_guardrails();
+  test_opset_list();
   test_verify_sig();
   printf("\nC unit tests: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

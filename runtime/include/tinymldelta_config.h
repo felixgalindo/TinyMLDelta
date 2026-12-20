@@ -226,6 +226,7 @@
  *   • Required tensor arena > TMD_FIRMWARE_ARENA_BYTES
  *   • Required ABI > TMD_FIRMWARE_TFLM_ABI
  *   • Opset hash mismatch (if enabled)
+ *   • An operator the firmware does not run (TMD_FEAT_OPSET_LIST)
  *   • IO hash mismatch (if enabled)
  *
  * Each value check runs only when the patch carries its tag. These protect
@@ -234,13 +235,14 @@
 
 /* Metadata tags a patch must carry. Bit N stands for tag N (1 to 31): 0x02
  * REQ_ARENA_BYTES, 0x04 TFLM_ABI, 0x08 OPSET_HASH, 0x10 IO_HASH, 0x1E all
- * four. A patch without a required tag is rejected with
+ * four; 0x80 OPSET_LIST. A patch without a required tag is rejected with
  * TMD_STATUS_ERR_GUARDRAIL before anything is written.
  *
  * The default, 0, requires none, so a patch without metadata passes every
  * guardrail. Production firmware should require the tags it checks: 0x06 for
- * the arena and ABI checks, plus 0x08 with TMD_FIRMWARE_OPSET_HASH and 0x10
- * with TMD_ENFORCE_IO_HASH. Give a plain number; the preprocessor checks it. */
+ * the arena and ABI checks, plus 0x08 with TMD_FIRMWARE_OPSET_HASH, 0x10
+ * with TMD_ENFORCE_IO_HASH and 0x80 with TMD_FEAT_OPSET_LIST. Give a plain
+ * number; the preprocessor checks it. */
 #ifndef TMD_REQUIRE_META
 #define TMD_REQUIRE_META 0u
 #endif
@@ -261,6 +263,17 @@
 
 #ifndef TMD_FIRMWARE_OPSET_HASH
 #define TMD_FIRMWARE_OPSET_HASH 0u           /* 0 disables opset guardrail */
+#endif
+
+/* Operator check. With 1, a patch that carries an OPSET_LIST tag (0x07, which
+ * PatchGen writes with --opset-list) is applied only if the port's
+ * op_supported() accepts every operator and version in it, asked one at a
+ * time before anything is written. The firmware's answer can come from the
+ * resolver it links, so it cannot drift from the operators it really runs,
+ * as TMD_FIRMWARE_OPSET_HASH can. A patch without the tag is not checked
+ * unless TMD_REQUIRE_META includes 0x80. */
+#ifndef TMD_FEAT_OPSET_LIST
+#define TMD_FEAT_OPSET_LIST 0
 #endif
 
 #ifndef TMD_ENFORCE_IO_HASH
