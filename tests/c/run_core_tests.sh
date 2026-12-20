@@ -339,12 +339,17 @@ check "ca-base-too-big (ram, crc32 compiled out)" nocheck "" --expect PARAM \
 patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/patchA_ca.tmd" --format copyadd
 for c in ca-raw-past-target ca-rle-past-target ca-lz4-past-target; do
   "$PY" "$HERE/craft_patch.py" "$c" "$WORK/targetA.bin" "$WORK/bad.tmd" "$SLOT"
-  check "$c, second update (nor)" nor "" --expect PARAM --then "$WORK/bad.tmd" \
-    "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+  for src in $SOURCES; do
+    check "$c, second update (nor, $src)" nor "" --expect PARAM --source "$src" \
+      --then "$WORK/bad.tmd" "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+  done
 done
 for c in ca-lz4-match-wrap ca-lz4-lit-wrap; do
   "$PY" "$HERE/craft_patch.py" "$c" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
-  check "$c (nor)" nor "" --expect HDR "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+  for src in $SOURCES; do
+    check "$c (nor, $src)" nor "" --expect HDR --source "$src" \
+      "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+  done
 done
 rm -f "$WORK/bad.tmd"
 for c in ca-varint-overlong:HDR ca-varint-overflow:HDR ca-varint-truncated:HDR \
