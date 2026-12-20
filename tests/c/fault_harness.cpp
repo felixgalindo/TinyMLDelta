@@ -141,6 +141,10 @@ void corrupt_case(const Setup& s, const Bytes& patch, bool early, size_t index,
 }
 
 void bit_flips(const Setup& s, const Bytes& patch, bool recrc, Tally& t) {
+  /* The CRC-32 in base_chk (header bytes 12 to 15, docs/wire-format.md): a flip
+   * there is a wrong base, refused before any write even when the patch CRC
+   * is recomputed. */
+  const size_t kBaseCrcAt = 12;
   for (size_t bit = 0; bit < patch.size() * 8; ++bit) {
     Bytes p(patch);
     p[bit / 8] ^= (unsigned char)(1u << (bit % 8));
@@ -148,7 +152,8 @@ void bit_flips(const Setup& s, const Bytes& patch, bool recrc, Tally& t) {
       p.resize(p.size() - 4);
       append_crc(p);
     }
-    corrupt_case(s, p, !recrc, bit, t);
+    bool in_base_crc = bit / 8 >= kBaseCrcAt && bit / 8 < kBaseCrcAt + 4;
+    corrupt_case(s, p, !recrc || in_base_crc, bit, t);
   }
 }
 
@@ -209,6 +214,10 @@ void power_case(const Setup& s, const Bytes& patch, uint32_t at, bool torn,
   if (st < 0) return fail(t, index, "reapply: slot checks failed (above)");
   if (!count_status(t, index, st)) return;
   if (!flipped && st != TMD_STATUS_OK) return fail(t, index, "reapply did not succeed");
+  /* A refused reapply must not touch slot 0, the previous model. */
+  if (st != TMD_STATUS_OK && memcmp(src_before.data(), slot_bytes(0), s.slot) != 0) {
+    return fail(t, index, "reapply refused, but it modified the previous model");
+  }
   if (!holds_target(s, patch)) {
     return fail(t, index, "after the reapply: not exactly the target");
   }
