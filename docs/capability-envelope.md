@@ -70,7 +70,8 @@ resolver.AddMaximum();
   ([porting guide](porting-guide.md#optional-functions)). PatchGen writes the
   target's operators and their versions with `--opset-list`, and the core
   refuses a patch that uses one the firmware does not run, before writing
-  anything. Require the tag with `TMD_REQUIRE_META` bit `0x80`. `OPSET_HASH`
+  anything. Require the tag with `TMD_REQUIRE_META` bit `0x80`, which does
+  not compile without `TMD_FEAT_OPSET_LIST`. `OPSET_HASH`
   is an equality check: it suits firmware that runs exactly one model's
   operators, not a superset resolver.
 - **Cost:** flash only (code). No RAM, no inference cost.

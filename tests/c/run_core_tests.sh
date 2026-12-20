@@ -87,6 +87,34 @@ for opt in TMD_USE_SHA256 TMD_USE_CMAC_CRC; do
     pass=$((pass + 1))
   fi
 done
+echo "[build] a required operator list compiles only with the operator check"
+# Without TMD_FEAT_OPSET_LIST the core skips the OPSET_LIST tag, so requiring
+# it (TMD_REQUIRE_META bit 0x80) would pass a patch whose operators nothing
+# checked.
+# shellcheck disable=SC2086
+if $CC $CFLAGS $TMD_STD_CFLAGS $FEATS -DTMD_REQUIRE_META=0x80 $INC \
+  -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/refused.o" 2>"$WORK/refused.log"; then
+  echo "  [FAIL] TMD_REQUIRE_META=0x80 compiled without TMD_FEAT_OPSET_LIST"
+  fail=$((fail + 1))
+elif ! grep -q "TMD_FEAT_OPSET_LIST" "$WORK/refused.log"; then
+  echo "  [FAIL] TMD_REQUIRE_META=0x80 failed to compile for another reason:"
+  sed 's/^/         /' "$WORK/refused.log" | head -n 5
+  fail=$((fail + 1))
+else
+  echo "  [PASS] TMD_REQUIRE_META=0x80 is refused without TMD_FEAT_OPSET_LIST"
+  pass=$((pass + 1))
+fi
+# shellcheck disable=SC2086
+if $CC $CFLAGS $TMD_STD_CFLAGS $FEATS -DTMD_REQUIRE_META=0x80 -DTMD_FEAT_OPSET_LIST=1 $INC \
+  -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/refused.o" 2>"$WORK/refused.log"; then
+  echo "  [PASS] TMD_REQUIRE_META=0x80 compiles with TMD_FEAT_OPSET_LIST"
+  pass=$((pass + 1))
+else
+  echo "  [FAIL] TMD_REQUIRE_META=0x80 with TMD_FEAT_OPSET_LIST did not compile:"
+  sed 's/^/         /' "$WORK/refused.log" | head -n 5
+  fail=$((fail + 1))
+fi
+
 # check <label> <binary> <expected-output-or-empty> <harness args...>
 # Runs the harness (which checks the status and the slot invariants itself) and,
 # for a successful apply, compares its output with the expected target. The

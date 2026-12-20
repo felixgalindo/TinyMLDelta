@@ -235,8 +235,9 @@
 
 /* Metadata tags a patch must carry. Bit N stands for tag N (1 to 31): 0x02
  * REQ_ARENA_BYTES, 0x04 TFLM_ABI, 0x08 OPSET_HASH, 0x10 IO_HASH, 0x1E all
- * four; 0x80 OPSET_LIST. A patch without a required tag is rejected with
- * TMD_STATUS_ERR_GUARDRAIL before anything is written.
+ * four; 0x80 OPSET_LIST, which compiles only with TMD_FEAT_OPSET_LIST. A
+ * patch without a required tag is rejected with TMD_STATUS_ERR_GUARDRAIL
+ * before anything is written.
  *
  * The default, 0, requires none, so a patch without metadata passes every
  * guardrail. Production firmware should require the tags it checks: 0x06 for
@@ -274,6 +275,12 @@
  * unless TMD_REQUIRE_META includes 0x80. */
 #ifndef TMD_FEAT_OPSET_LIST
 #define TMD_FEAT_OPSET_LIST 0
+#endif
+/* Without the check the core skips the tag, so requiring it would pass a
+ * patch whose operators nothing checked. */
+#if ((TMD_REQUIRE_META) & 0x80u) && !TMD_FEAT_OPSET_LIST
+#error \
+    "TMD_REQUIRE_META bit 0x80 requires the OPSET_LIST tag: build with TMD_FEAT_OPSET_LIST=1"
 #endif
 
 #ifndef TMD_ENFORCE_IO_HASH

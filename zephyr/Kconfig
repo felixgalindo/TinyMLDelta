@@ -66,7 +66,8 @@ config TINYMLDELTA_OPSET_LIST
 	  A patch that carries an OPSET_LIST tag (PatchGen --opset-list) is
 	  applied only if tmd_zephyr_op_supported(), which the application
 	  defines, accepts every operator and version in it. With TFLM, it can
-	  ask the application's op resolver.
+	  ask the application's op resolver. Add 0x80 to
+	  TINYMLDELTA_REQUIRE_META to refuse a patch without the tag.
 
 config TINYMLDELTA_VERIFY_SIG
 	bool "Require a patch signature check (TMD_FEAT_VERIFY_SIG)"
@@ -108,8 +109,9 @@ config TINYMLDELTA_REQUIRE_META
 	default 0x0
 	help
 	  Bit N stands for tag N: 0x02 REQ_ARENA_BYTES, 0x04 TFLM_ABI, 0x08
-	  OPSET_HASH, 0x10 IO_HASH. Production firmware should require the
-	  tags it checks.
+	  OPSET_HASH, 0x10 IO_HASH, 0x80 OPSET_LIST. Production firmware
+	  should require the tags it checks. 0x80 needs TINYMLDELTA_OPSET_LIST:
+	  without it the build fails, since nothing would check the list.
 
 config TINYMLDELTA_FIRMWARE_ARENA_BYTES
 	int "Tensor arena the firmware has, in bytes (TMD_FIRMWARE_ARENA_BYTES)"
