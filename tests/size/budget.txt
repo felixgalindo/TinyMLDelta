@@ -10,7 +10,8 @@
 # accidental growth (with arm-none-eabi-gcc 13.3: legacy 2,328 B -> 2,560,
 # posonly 1,344 B -> 1,536 and log 2,824 B -> 3,328, set when the core began
 # reading patches through tmd_patch_src_t; lz4legacy 2,776 B -> 3,072, set
-# with the stack budgets).
+# with the stack budgets; ops 1,948 B -> 2,304, set when the operator check
+# was added).
 #
 # Stack: a multiple of 256 B above the peak when the budget was set, with 13%
 # to 21% of headroom (with arm-none-eabi-gcc 13.3: 1,296 to 1,360 B -> 1,536,
@@ -27,3 +28,4 @@ legacy    2560 1536
 lz4legacy 3072 1792
 posonly   1536 1536
 log       3328 1536
+ops       2304 1536

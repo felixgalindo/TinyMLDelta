@@ -9,6 +9,14 @@ and releases will be tagged with a stated wire-format compatibility policy
 
 ### Added
 
+- An operator check (roadmap 4.8): PatchGen's `--opset-list` writes a new
+  metadata tag, `OPSET_LIST` (0x07), listing each TFLite builtin operator the
+  target uses with its version, read from the model or given as
+  `CODE:VERSION` pairs. A core built with `TMD_FEAT_OPSET_LIST` asks the
+  port's new `op_supported()` about each entry before writing anything and
+  refuses the patch with `TMD_STATUS_ERR_GUARDRAIL` at the first the firmware
+  does not run. The Zephyr module maps it to `CONFIG_TINYMLDELTA_OPSET_LIST`.
+  Off by default; patches carry the tag only when asked.
 - A Zephyr module (roadmap 4.1), in `zephyr/`: Kconfig options for the core's
   build settings, a port whose slots are the devicetree partitions
   `tmd_slot_a` and `tmd_slot_b` and whose active slot is a settings record

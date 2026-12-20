@@ -46,17 +46,23 @@ The metadata TLVs follow the header: `meta_len` bytes of
 | `0x02` | `TFLM_ABI` | u16 |
 | `0x03` | `OPSET_HASH` | u32 |
 | `0x04` | `IO_HASH` | u32 |
+| `0x07` | `OPSET_LIST` | one `[builtin code u16][version u8]` entry per operator the model uses, in increasing code order: TFLite's `BuiltinOperator` and `OperatorCode.version` |
 | `0x80`–`0xFF` | vendor | any length |
 
 - The block is a whole number of entries; it may not end inside a TLV.
 - Each tag in the table up to `0x04` has exactly the length shown and appears
   at most once.
+- `OPSET_LIST` is a whole number of 3-byte entries (up to 85) and appears at
+  most once. Only a core built with `TMD_FEAT_OPSET_LIST` reads it; it asks
+  the port about each entry and refuses the patch with `ERR_GUARDRAIL` at the
+  first it does not run. PatchGen writes it with `--opset-list`.
 - Other tags are skipped, at any length and as often as they appear. Tags
-  `0x05` to `0x7F` are reserved for this table.
+  `0x05`, `0x06` and `0x08` to `0x7F` are reserved for this table.
 - A core built with `TMD_REQUIRE_META` rejects a patch without a tag the mask
   names (bit N for tag N, tags 1 to 31) with `ERR_GUARDRAIL`.
 
-A core rejects a block that breaks the first two rules with `ERR_HDR`. The
+A core rejects a block that breaks the first two rules with `ERR_HDR`, and
+with `TMD_FEAT_OPSET_LIST` one that breaks the third. The
 README describes the guardrail each tag feeds and the firmware setting it is
 compared with.
 

@@ -65,9 +65,14 @@ resolver.AddMaximum();
   ship in the next ~year. A ~15–20 op set covers the large majority of
   CNN-family iterations. Use `AllOpsResolver` only if flash is plentiful (it links
   every builtin — tens of KB).
-- **Enforcement:** PatchGen stamps `OPSET_HASH` from the target model; set
-  `TMD_FIRMWARE_OPSET_HASH` to a hash of your linked set (or `0` to disable the
-  check and rely on the resolver failing safe at `AllocateTensors()`).
+- **Enforcement:** build with `TMD_FEAT_OPSET_LIST` and give the port an
+  `op_supported()` that asks your resolver
+  ([porting guide](porting-guide.md#optional-functions)). PatchGen writes the
+  target's operators and their versions with `--opset-list`, and the core
+  refuses a patch that uses one the firmware does not run, before writing
+  anything. Require the tag with `TMD_REQUIRE_META` bit `0x80`. `OPSET_HASH`
+  is an equality check: it suits firmware that runs exactly one model's
+  operators, not a superset resolver.
 - **Cost:** flash only (code). No RAM, no inference cost.
 - **Limit:** a genuinely novel op you didn't link still needs a firmware OTA. On
   Linux-class targets, ship it as a shared-lib/delegate instead.
@@ -174,13 +179,13 @@ const int top = argmax(out->data.int8, n_classes);            // adapts to growt
 
 To enable field architecture updates on a deployment:
 
-- [ ] **Ops:** link a superset op resolver covering your roadmap; set/curate
-      `TMD_FIRMWARE_OPSET_HASH`.
+- [ ] **Ops:** link a superset op resolver covering your roadmap; build with
+      `TMD_FEAT_OPSET_LIST` and an `op_supported()` that asks the resolver.
 - [ ] **Arena:** measure `arena_used_bytes()` across candidate models; set
       `TMD_FIRMWARE_ARENA_BYTES` = max + 25–50% head-room.
 - [ ] **Require the metadata:** set `TMD_REQUIRE_META` to the tags you check
-      (`0x06` for arena and ABI, plus `0x08` and `0x10` for the op-set and I/O
-      hashes), so a patch without them is rejected.
+      (`0x06` for arena and ABI, `0x80` for the operator list, `0x10` for
+      the I/O hash), so a patch without them is rejected.
 - [ ] **Slots:** size `TMD_SLOT_BYTES` for the largest roadmap model + margin,
       sector-aligned; budget `2×` for A/B.
 - [ ] **I/O:** read shapes/quant/class-count at runtime; ship a label map in

@@ -94,7 +94,8 @@ lz4|defaults + LZ4|-DTMD_FEAT_LZ4TINY=1
 legacy|COPY/ADD and positional chunks|-DTMD_FEAT_LEGACY_CHUNKS=1
 lz4legacy|LZ4 and positional chunks|-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_LEGACY_CHUNKS=1
 posonly|positional chunks only|-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1
-log|logging on|-DTMD_FEAT_LOG=1"
+log|logging on|-DTMD_FEAT_LOG=1
+ops|defaults + the operator check|-DTMD_FEAT_OPSET_LIST=1"
 
 # budget_for <id> <column>: a configuration's budget (column 2 code, 3 stack),
 # or nothing.

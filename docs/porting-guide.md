@@ -72,8 +72,22 @@ own swap or confirm mechanism.
 ### Optional functions
 
 Set only those your build enables: `verify_patch` with
-`TMD_FEAT_VERIFY_SIG` (see [security.md](security.md)), the SHA-256 and CMAC
-hooks with their features, and `log` with `TMD_FEAT_LOG`. The `journal_*`
+`TMD_FEAT_VERIFY_SIG` (see [security.md](security.md)), `op_supported` with
+`TMD_FEAT_OPSET_LIST` (below), the SHA-256 and CMAC hooks with their
+features, and `log` with `TMD_FEAT_LOG`.
+
+`op_supported(builtin_code, version)` answers whether the firmware runs a
+TFLite builtin operator at that version. The core asks it about each entry of
+a patch's `OPSET_LIST` tag before writing anything, and refuses the patch at
+the first false. With TFLM, ask the resolver the application links, so the
+answer cannot drift from what the firmware runs:
+
+```cpp
+static bool op_supported(uint16_t code, uint8_t version) {
+  (void)version; /* TFLM kernels do not check versions */
+  return op_resolver.FindOp(static_cast<tflite::BuiltinOperator>(code)) != nullptr;
+}
+``` The `journal_*`
 hooks are reserved and not called.
 
 ## Where the patch comes from
@@ -234,6 +248,8 @@ const struct flash_area* model =
 
 The patch is read through `tmd_apply()`, `TMD_READ_SZ` bytes at a time, so it
 never sits in RAM. `zephyr/samples/apply_staged/` is a complete application.
+With `CONFIG_TINYMLDELTA_OPSET_LIST`, the application defines
+`tmd_zephyr_op_supported()`, the port's `op_supported`.
 
 **What has run.** CI's `zephyr` job uses Zephyr v4.1.0. On `native_sim`, with
 the flash simulator set to NOR semantics (an erase before each write, no

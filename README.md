@@ -62,6 +62,7 @@ and fails any build over its budgets in `tests/size/budget.txt`.
 | LZ4 and positional chunks | 2,884 B | 9 B | 4,096 B | 1,480 B | `-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_LEGACY_CHUNKS=1` |
 | positional chunks only | 1,356 B | 9 B | 0 B | 1,296 B | `-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1` |
 | logging on | 2,920 B | 2,007 B | 0 B | 1,368 B | `-DTMD_FEAT_LOG=1` |
+| defaults + the operator check | 2,032 B | 9 B | 0 B | 1,368 B | `-DTMD_FEAT_OPSET_LIST=1` |
 
 The static RAM with LZ4 is the decoder's window. Peak stack is the deepest
 call path from `tmd_apply()` or `tmd_apply_patch_from_memory()`, from gcc's
@@ -196,7 +197,10 @@ What it does not do:
   version, op-set hash and I/O hash from a `.tflite` file (with the `tflite`
   package), and the core checks them against the firmware before writing
   anything. Firmware can require the tags (`TMD_REQUIRE_META`), so a patch
-  without them is rejected. `--slot-size` makes PatchGen refuse a model that
+  without them is rejected. With `TMD_FEAT_OPSET_LIST` and PatchGen's
+  `--opset-list`, the core asks the firmware about each operator and version
+  the target uses, so a model that needs an operator the firmware does not run
+  is refused before anything is written ([wire format](docs/wire-format.md)). `--slot-size` makes PatchGen refuse a model that
   does not fit the device's slot.
 - **Opt-in patch authenticity** (`TMD_FEAT_VERIFY_SIG`) via a pluggable,
   crypto-agnostic `verify_patch()` port — see below
