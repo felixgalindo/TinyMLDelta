@@ -29,7 +29,7 @@ def to_tflite_int8(model, rep_data: np.ndarray, n: int = 200) -> bytes:
 
     def rep_gen():
         for i in range(len(samples)):
-            yield [samples[i:i + 1].astype("float32")]
+            yield [samples[i : i + 1].astype("float32")]
 
     conv = tf.lite.TFLiteConverter.from_keras_model(model)
     conv.optimizations = [tf.lite.Optimize.DEFAULT]
