@@ -21,12 +21,15 @@
  *   flash_write() -> load page into RAM (if not cached) -> patch bytes in RAM
  *                    -> mark dirty. Nothing touches flash yet.
  *   page switch   -> flush: erase the page, program 2 KiB of doublewords.
- *   flash_read()  -> served from the cache when it overlaps the dirty page,
- *                    otherwise a direct memory read.
+ *   flash_read()  -> flush first if the range overlaps the dirty page, then a
+ *                    direct memory read.
  *
- * That makes writes coherent: the core can read back exactly what it wrote.
- * The cost is a second erase of each page in a COPY/ADD build: once when the
- * core erases the slot, and once when the cache flushes the page.
+ * So every read sees flash itself, and the core reads back exactly what it
+ * wrote. That matters before the flip: the core reads the new slot back to
+ * check the target digest, and the last page must be checked in flash, not
+ * in this RAM copy. The cost is a second erase of each page in a COPY/ADD
+ * build: once when the core erases the slot, and once when the cache flushes
+ * the page.
  *
  * Power loss: the core writes the slot marker last (set_active_slot()), after
  * the new slot is in flash and matches the target digest, so a reset at any
@@ -236,30 +239,17 @@ bool tmd_port_sync(void)
 
 static bool port_flash_read(uint32_t addr, void *dst, uint32_t len)
 {
-  uint8_t *out = (uint8_t *)dst;
-  uint32_t a = addr;
-  uint32_t done = 0u;
-
   /* reads may come from either slot (copy source and destination) */
   bool ok = in_range(addr, len, TMD_SLOT_A_ADDR, 2u * TMD_SLOT_BYTES);
 
-  /* Serve any part of the range that overlaps the dirty cached page from RAM,
-   * so the core always reads back what it just wrote. */
-  while (ok && (done < len)) {
-    uint32_t base = page_base(a);
-    uint32_t off  = a - base;
-    uint32_t n    = L4_PAGE_SZ - off;
-    if (n > (len - done)) {
-      n = len - done;
-    }
-
-    if (s_page_dirty && (base == s_page_addr)) {
-      (void)memcpy(&out[done], &s_page[off], n);
-    } else {
-      (void)memcpy(&out[done], flash_ptr(a), n);
-    }
-    a    += n;
-    done += n;
+  /* A read that overlaps the dirty page flushes it first, so the core reads
+   * what is in flash. Both ranges lie inside the slots, so neither end wraps. */
+  if (ok && s_page_dirty && (addr < (s_page_addr + L4_PAGE_SZ)) &&
+      (s_page_addr < (addr + len))) {
+    ok = cache_flush();
+  }
+  if (ok) {
+    (void)memcpy(dst, flash_ptr(addr), len);
   }
   return ok;
 }
