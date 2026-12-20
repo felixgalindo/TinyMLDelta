@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run the port-conformance check (tmd_conformance.c) where it can run on a
-# host: on the NOR-flash test port at write blocks 1, 8 and 16 and on lenient
-# flash, and on the POSIX example port. Then give the NOR port one defect at a
-# time and expect the check that covers it to fail.
+# host: on the NOR-flash test port at write blocks 1, 8 and 16, on lenient
+# flash and without the optional CRC-32 hook, and on the POSIX example port,
+# where the flip is also checked across restarts. Then give the NOR port one
+# defect at a time and expect the check that covers it to fail.
 #
 # Honors CC, CXX, CFLAGS, CXXFLAGS and the warning flags (see common.sh), PY
 # (for the POSIX flash image) and RUNNER, which wraps the binaries.
@@ -54,14 +55,28 @@ result() {  # result <label> <ok 0|1> <log>
     fail=$((fail + 1))
   fi
 }
-# conforms <label> <command...>: every check passes.
+# conforms <label> <checks> <command...>: all <checks> checks run and pass.
 conforms() {
-  local label=$1
-  shift
+  local label=$1 checks=$2
+  shift 2
   local ok=0
   ${RUNNER:-} "$@" >"$WORK/out.log" 2>&1 || ok=1
-  grep -q "all .* checks passed" "$WORK/out.log" || ok=1
+  grep -qx "conformance: all $checks checks passed" "$WORK/out.log" || ok=1
   result "$label: $(tail -n 1 "$WORK/out.log")" "$ok" "$WORK/out.log"
+}
+# persist <stage> <expect 0|1> <label>: one stage of the flip-persistence
+# check on the POSIX port, each stage its own process, as after a reset.
+persist() {
+  local ok=0 got=0
+  ${RUNNER:-} "$WORK/conformance_posix" --persist "$1" "$WORK/flash.bin" \
+    "$WORK/active_slot.txt" >"$WORK/out.log" 2>&1 || got=1
+  [ "$got" = "$2" ] || ok=1
+  if [ "$2" = 0 ]; then
+    grep -q "^PASS persist $1" "$WORK/out.log" || ok=1
+  else
+    grep -q "^FAIL persist $1:" "$WORK/out.log" || ok=1
+  fi
+  result "$3: $(tail -n 1 "$WORK/out.log")" "$ok" "$WORK/out.log"
 }
 # catches <defect> <check>: the check that covers the defect fails.
 catches() {
@@ -75,12 +90,25 @@ catches() {
 
 echo "[conforming ports]"
 for wb in 1 8 16; do
-  conforms "NOR port, write block $wb" "$WORK/conformance_nor" --write-block "$wb"
+  conforms "NOR port, write block $wb" 8 "$WORK/conformance_nor" --write-block "$wb"
 done
-conforms "NOR port, lenient" "$WORK/conformance_nor" --lenient
+conforms "NOR port, lenient" 8 "$WORK/conformance_nor" --lenient
+# crc32 is optional: without it the check is skipped, not failed, and the
+# others still run.
+conforms "NOR port, no crc32 hook" 7 "$WORK/conformance_nor" --no-crc32
+grep -qx "SKIP crc32: not set (optional)" "$WORK/out.log" ||
+  result "the crc32 check says it was skipped" 1 "$WORK/out.log"
 "$PY" "$ROOT/examples/posix/make_flash.py" --flash "$WORK/flash.bin" \
   --base "$ROOT/examples/posix/base.tflite" >/dev/null
-conforms "POSIX example port" "$WORK/conformance_posix" "$WORK/flash.bin" "$WORK/active_slot.txt"
+conforms "POSIX example port" 8 "$WORK/conformance_posix" "$WORK/flash.bin" "$WORK/active_slot.txt"
+
+echo "[flip across restarts, POSIX port]"
+persist 1 0 "stage 1 sets slot 1"
+persist 2 0 "stage 2, a new process, finds slot 1 and sets slot 0"
+persist 3 0 "stage 3, a new process, finds slot 0"
+persist 1 0 "stage 1 again"
+rm -f "$WORK/active_slot.txt" # the marker lost, as if the flip never reached flash
+persist 2 1 "a lost marker fails stage 2"
 
 echo "[defects found]"
 catches erase-noop erase

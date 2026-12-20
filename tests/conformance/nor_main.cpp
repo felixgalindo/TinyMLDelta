@@ -3,7 +3,9 @@
  * @brief Runs the port-conformance check (tmd_conformance.c) on the NOR-flash
  *        test port, as a port author would on their device.
  *
- *   conformance_nor [--write-block N] [--lenient] [--defect NAME]
+ *   conformance_nor [--write-block N] [--lenient] [--no-crc32] [--defect NAME]
+ *
+ * --no-crc32 leaves out the optional crc32 hook, as a port may.
  *
  * --defect gives the port one fault, to show that the check finds it:
  *   erase-noop     flash_erase returns true but erases nothing
@@ -33,6 +35,7 @@ namespace {
 
 const uint32_t kSlot = 65536;
 std::string g_defect;
+bool g_no_crc32 = false;
 tmd_ports_t g_ports;
 tmd_layout_t g_layout;
 
@@ -69,12 +72,15 @@ int main(int argc, char** argv) {
     std::string opt = argv[i];
     if (opt == "--lenient") {
       cfg.lenient = true;
+    } else if (opt == "--no-crc32") {
+      g_no_crc32 = true;
     } else if (opt == "--write-block" && i + 1 < argc) {
       cfg.write_block = (uint32_t)strtoul(argv[++i], nullptr, 10);
     } else if (opt == "--defect" && i + 1 < argc) {
       g_defect = argv[++i];
     } else {
-      fprintf(stderr, "usage: %s [--write-block N] [--lenient] [--defect NAME]\n",
+      fprintf(stderr,
+              "usage: %s [--write-block N] [--lenient] [--no-crc32] [--defect NAME]\n",
               argv[0]);
       return 2;
     }
@@ -86,6 +92,7 @@ int main(int argc, char** argv) {
   tmd_nor_setup(cfg, nullptr, 0, nullptr, 0);
   g_ports = g_nor_ports;
   g_layout = g_nor_layout;
+  if (g_no_crc32) g_ports.crc32 = nullptr;
 
   if (g_defect == "erase-noop") {
     g_ports.flash_erase = erase_noop;

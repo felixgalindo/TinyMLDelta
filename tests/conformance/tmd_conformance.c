@@ -4,12 +4,14 @@
  *
  * Checks, in order (each reports PASS or FAIL with a reason):
  *   interface   tmd_ports() and tmd_layout() exist and the functions the core
- *               calls are set
+ *               always calls are set
  *   layout      both slots the same, non-zero size, not overlapping, at least
  *               3 x TMD_SCRATCH_SZ; the write block divides TMD_SCRATCH_SZ and
  *               both slots' address and size
  *   active      get_active_slot() returns 0 or 1
- *   crc32       the port's CRC-32 gives the standard check value
+ *   crc32       the port's CRC-32, if it has one, gives the standard check
+ *               value; the hook is optional, and without it the check is
+ *               reported as skipped and not counted
  *   erase       after writing its first and last block and erasing it, every
  *               byte of the inactive slot reads 0xFF
  *   program     whole, aligned write blocks in increasing address order, each
@@ -19,6 +21,9 @@
  *   apply       a patch this file builds (COPY, RAW ADD, COPY) applies through
  *               the core, the new slot holds the target, the source slot is
  *               unchanged, and the same patch is then refused
+ *
+ * These run in one boot, so they cannot show that the flip survives a reset;
+ * tmd_conformance_persist() checks that over three boots.
  *
  * Uses no heap and only string.h from the C library; two static buffers of
  * TMD_SCRATCH_SZ bytes and one for the patch.
@@ -178,8 +183,8 @@ static uint8_t erased_byte(uint32_t i) {
 static bool check_interface(const tmd_ports_t* P, const tmd_layout_t* L) {
   if (P == NULL || L == NULL) return fail_because("tmd_ports() or tmd_layout() is NULL");
   if (P->flash_erase == NULL || P->flash_write == NULL || P->flash_read == NULL ||
-      P->crc32 == NULL || P->get_active_slot == NULL || P->set_active_slot == NULL) {
-    return fail_because("a flash, crc32 or slot function is NULL");
+      P->get_active_slot == NULL || P->set_active_slot == NULL) {
+    return fail_because("a flash or slot function is NULL");
   }
   return true;
 }
@@ -375,7 +380,11 @@ int tmd_conformance_run(tmd_conformance_report_fn report) {
   }
   if (ok) {
     record("active", check_active(P));
-    record("crc32", check_crc32(P));
+    if (P->crc32 != NULL) {
+      record("crc32", check_crc32(P));
+    } else if (g_report != NULL) {
+      g_report("SKIP crc32: not set (optional)");
+    }
     const tmd_slot_t* inactive = slot_of(L, P->get_active_slot() == 0u ? 1u : 0u);
     bool erased = check_erase(P, inactive, block_of(L));
     record("erase", erased);
@@ -398,4 +407,35 @@ int tmd_conformance_run(tmd_conformance_report_fn report) {
   }
   if (g_report != NULL) g_report(g_line);
   return g_failed;
+}
+
+int tmd_conformance_persist(int stage, tmd_conformance_report_fn report) {
+  const tmd_ports_t* P = tmd_ports();
+  const char* line = NULL;
+  bool ok = P != NULL && P->get_active_slot != NULL && P->set_active_slot != NULL;
+  if (!ok) {
+    line = "FAIL persist: tmd_ports() or a slot function is NULL";
+  } else if (stage == 1) {
+    ok = P->set_active_slot(1u) && P->get_active_slot() == 1u;
+    line = ok ? "PASS persist 1: slot 1 set; reset the device, then run stage 2"
+              : "FAIL persist 1: could not make slot 1 active";
+  } else if (stage == 2) {
+    ok = P->get_active_slot() == 1u;
+    if (!ok) {
+      line = "FAIL persist 2: after the reset the active slot is not 1";
+    } else {
+      ok = P->set_active_slot(0u) && P->get_active_slot() == 0u;
+      line = ok ? "PASS persist 2: slot 1 kept; slot 0 set; reset, then run stage 3"
+                : "FAIL persist 2: could not make slot 0 active";
+    }
+  } else if (stage == 3) {
+    ok = P->get_active_slot() == 0u;
+    line = ok ? "PASS persist 3: slot 0 kept; the flip survives a reset both ways"
+              : "FAIL persist 3: after the reset the active slot is not 0";
+  } else {
+    ok = false;
+    line = "FAIL persist: the stage must be 1, 2 or 3";
+  }
+  if (report != NULL) report(line);
+  return ok ? 0 : 1;
 }
