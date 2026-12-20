@@ -134,6 +134,9 @@ static uint8_t tmd_lz4_window[TMD_LZ4_WINDOW];
  * Back-references point within @p dst, so each PatchGen LZ4 chunk or record is
  * an independent block sized <= dstcap (TMD_LZ4_WINDOW) — no flash reads needed.
  *
+ * Lengths are checked as they grow and compared by subtraction, so a long run
+ * of 255 extension bytes cannot wrap a 32-bit sum past the bounds.
+ *
  * @return decoded byte count, or -1 on malformed input / overflow.
  */
 static int tmd_lz4_block_decode(const uint8_t* src, uint32_t srclen, uint8_t* dst,
@@ -148,13 +151,14 @@ static int tmd_lz4_block_decode(const uint8_t* src, uint32_t srclen, uint8_t* ds
         if (sp >= srclen) return -1;
         b = src[sp++];
         litlen += b;
+        if (litlen > dstcap) return -1; /* longer than any block may decode to */
       } while (b == 255);
     }
-    if (sp + litlen > srclen || dp + litlen > dstcap) return -1;
+    if (litlen > srclen - sp || litlen > dstcap - dp) return -1;
     for (uint32_t i = 0; i < litlen; ++i) dst[dp++] = src[sp++];
     if (sp >= srclen) break;                  /* last sequence: literals only */
 
-    if (sp + 2 > srclen) return -1;
+    if (srclen - sp < 2) return -1;
     uint32_t offset = (uint32_t)src[sp] | ((uint32_t)src[sp + 1] << 8);
     sp += 2;
     if (offset == 0 || offset > dp) return -1;
@@ -165,10 +169,11 @@ static int tmd_lz4_block_decode(const uint8_t* src, uint32_t srclen, uint8_t* ds
         if (sp >= srclen) return -1;
         b = src[sp++];
         matchlen += b;
+        if (matchlen > dstcap) return -1;
       } while (b == 255);
     }
     matchlen += 4;                            /* LZ4 minmatch */
-    if (dp + matchlen > dstcap) return -1;
+    if (matchlen > dstcap - dp) return -1;
     uint32_t mp = dp - offset;
     for (uint32_t i = 0; i < matchlen; ++i) dst[dp++] = dst[mp++];  /* overlap ok */
   }

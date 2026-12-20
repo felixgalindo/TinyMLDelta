@@ -42,6 +42,12 @@ case is about the CRC. Two are valid patches whose target is the base:
     ca-copy-past-base   a COPY that reads one byte past base_len
     ca-copy-wrap        a COPY whose source offset + length wraps past 2^32
     ca-past-target      records that write past target_len
+    ca-raw-past-target  target_len is the slot size; a COPY of the base, then a
+    ca-rle-past-target  RAW, RLE or LZ4 ADD (LZ4: several) that runs past it
+    ca-lz4-past-target
+    ca-lz4-match-wrap   an LZ4 ADD whose match length, added to the bytes
+                        already decoded, wraps past 2^32 (a 16.8 MB patch)
+    ca-lz4-lit-wrap     the same for a literal length
     ca-cursor-short     records that stop one byte before target_len
     ca-target-digest    a COPY of the base, with a wrong target digest
 
@@ -135,6 +141,29 @@ def lz4_literals(data: bytes) -> bytes:
     return bytes(out) + data
 
 
+def lz4_run(k: int) -> bytes:
+    """An LZ4 block of k >= 5 bytes: one literal, then a match of k - 1 bytes
+    at offset 1."""
+    return lz4_lengths(1, k - 1 - 4, b"\xa5")
+
+
+def lz4_lengths(lit: int, match_extra: int, literals: bytes) -> bytes:
+    """One LZ4 sequence: `lit` literals (only the first len(literals) are
+    present, so a huge `lit` makes a block that claims more than it holds),
+    then a match at offset 1 of match_extra + 4 bytes; match_extra < 0 means
+    no match (a last, literals-only sequence)."""
+
+    def ext(v: int) -> bytes:
+        return b"\xff" * ((v - 15) // 255) + bytes([(v - 15) % 255])
+
+    hi = min(lit, 15)
+    lo = 0 if match_extra < 0 else min(match_extra, 15)
+    out = bytes([hi << 4 | lo]) + (ext(lit) if lit >= 15 else b"") + literals
+    if match_extra >= 0:
+        out += b"\x01\x00" + (ext(match_extra) if match_extra >= 15 else b"")
+    return out
+
+
 def records_patch(
     base: bytes,
     records: bytes,
@@ -221,6 +250,25 @@ def craft_records(case: str, base: bytes, slot: int) -> bytes:
         return records_patch(base, rec_copy(1, n), 1)
     if case == "ca-copy-wrap":
         return records_patch(base, rec_copy(WRAP - 16, 32), 1)
+    if case in ("ca-raw-past-target", "ca-rle-past-target", "ca-lz4-past-target"):
+        left = slot - n + 16  # 16 bytes past target_len, which is the slot size
+        recs = [rec_copy(0, n)]
+        if case == "ca-raw-past-target":
+            recs.append(rec_add(ENC_RAW, b"\xa5" * left))
+        elif case == "ca-rle-past-target":
+            runs, rest = divmod(left, 256)
+            recs.append(rec_add(ENC_RLE, b"\x00\xa5" * runs + bytes([rest, 0xA5])))
+        else:
+            recs += [rec_add(ENC_LZ4, lz4_run(LZ4_WINDOW))] * -(-left // LZ4_WINDOW)
+        return records_patch(base, b"".join(recs), len(recs), target_len=slot)
+    if case == "ca-lz4-match-wrap":
+        # 4 literals, then a match of 2^32 - 4 bytes: 4 + (2^32 - 4) wraps to 0.
+        block = lz4_lengths(4, (1 << 32) - 4 - 4, b"\xa5" * 4)
+        return records_patch(base, rec_add(ENC_LZ4, block), 1)
+    if case == "ca-lz4-lit-wrap":
+        # 4 literals and a match of 4 (8 bytes), then 2^32 - 8 literals.
+        block = lz4_lengths(4, 0, b"\xa5" * 4) + lz4_lengths((1 << 32) - 8, -1, b"\xa5")
+        return records_patch(base, rec_add(ENC_LZ4, block), 1)
     if case == "ca-past-target":
         return records_patch(base, whole, 1, target=base[:-1])
     if case == "ca-cursor-short":

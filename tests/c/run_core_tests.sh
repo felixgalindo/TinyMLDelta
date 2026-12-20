@@ -238,6 +238,20 @@ done
 "$PY" "$HERE/craft_patch.py" ca-base-too-big "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
 check "ca-base-too-big (ram, crc32 compiled out)" nocheck "" --expect PARAM \
   "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+# ADD records that run past target_len when it equals the slot size, as the
+# second update, so a write past slot A's end would land in slot B, the active
+# slot. Then LZ4 lengths that wrap a 32-bit sum (16.8 MB patches).
+patchgen "$WORK/baseA.bin" "$WORK/targetA.bin" "$WORK/patchA_ca.tmd" --format copyadd
+for c in ca-raw-past-target ca-rle-past-target ca-lz4-past-target; do
+  "$PY" "$HERE/craft_patch.py" "$c" "$WORK/targetA.bin" "$WORK/bad.tmd" "$SLOT"
+  check "$c, second update (nor)" nor "" --expect PARAM --then "$WORK/bad.tmd" \
+    "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+done
+for c in ca-lz4-match-wrap ca-lz4-lit-wrap; do
+  "$PY" "$HERE/craft_patch.py" "$c" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"
+  check "$c (nor)" nor "" --expect HDR "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
+done
+rm -f "$WORK/bad.tmd"
 for c in ca-varint-overlong:HDR ca-varint-overflow:HDR ca-varint-truncated:HDR \
   ca-missing-record:HDR ca-trailing:HDR ca-unknown-op:HDR ca-unknown-enc:UNSUPPORTED \
   ca-rle-odd:HDR ca-add-past-end:HDR ca-copy-past-base:PARAM ca-copy-wrap:PARAM \
