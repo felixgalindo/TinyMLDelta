@@ -16,8 +16,9 @@ port's functions and the patch source's read()), functions defined elsewhere
 tail call replaces is still counted, so the total is an upper bound.
 
 Exits 1 when an entry is missing, when a function on a path has a frame that
-is not static (alloca or a variable-length array), or when functions call
-each other in a cycle, since then no bound exists.
+is not static (alloca or a variable-length array) or a frame size the script
+cannot read, or when functions call each other in a cycle, since then no
+bound exists.
 
 License: Apache-2.0
 """
@@ -37,8 +38,10 @@ class StackError(Exception):
 def parse(text):
     """Return ({title: (name, bytes, qualifier) or None}, {title: [callee]}).
 
-    A node without a frame size (an external function, a builtin or the
-    indirect-call placeholder) maps to None.
+    A node gcc draws as an ellipse (an external function, a builtin or the
+    indirect-call placeholder) has no frame and maps to None. A function
+    defined in the object always has one: if its label has none this script
+    can read, it maps to (name, None, None), an error on any path through it.
     """
     nodes = {}
     calls = {}
@@ -48,7 +51,12 @@ def parse(text):
             title, label = m.groups()
             frame = FRAME.search(label)
             name = label.split("\\n", 1)[0]
-            nodes[title] = (name, int(frame.group(1)), frame.group(2)) if frame else None
+            if frame:
+                nodes[title] = (name, int(frame.group(1)), frame.group(2))
+            elif "shape : ellipse" in line:
+                nodes[title] = None
+            else:
+                nodes[title] = (name, None, None)
             continue
         m = EDGE.match(line)
         if m:
@@ -72,6 +80,8 @@ def deepest(nodes, calls, entry):
         if title in memo:
             return memo[title]
         name, size, qualifier = info
+        if size is None:
+            raise StackError(f"no frame size for {name} in its label: no bound")
         if qualifier != "static":
             raise StackError(f"{name} has a {qualifier} frame: no bound")
         best = (0, [])

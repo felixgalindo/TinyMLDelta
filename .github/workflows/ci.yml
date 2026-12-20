@@ -160,7 +160,9 @@ jobs:
       - name: Budget check tests and the README's footprint table
         env:
           README_FOOTPRINT_REQUIRED: "1"
-        run: python -m pytest tests/python/test_size_budget.py tests/python/test_readme_numbers.py -q -k "not patch_size"
+        run: >-
+          python -m pytest tests/python/test_size_budget.py tests/python/test_stack_usage.py
+          tests/python/test_readme_numbers.py -q -k "not patch_size"
 
   fuzz:
     name: Fuzz the apply entry point (libFuzzer, 60 s)

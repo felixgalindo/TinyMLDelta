@@ -102,6 +102,17 @@ def test_a_dynamic_frame_fails(tmp_path):
         assert f"vla has a {qualifier} frame" in res.stderr
 
 
+def test_a_function_without_a_frame_size_fails(tmp_path):
+    """A function defined in the object always has a frame size; one whose
+    size cannot be read is not counted as 0 bytes."""
+    unreadable = 'node: { title: "c.c:mid" label: "mid\\nc.c:1:1\\n24 bytes" }'
+    lines = [node("entry", 16), unreadable, node("leaf", 8)]
+    lines += [edge("entry", "mid"), edge("mid", "leaf")]
+    res = run(tmp_path, lines, "entry")
+    assert res.returncode == 1, res.stdout
+    assert "no frame size for mid" in res.stderr
+
+
 def test_a_missing_entry_fails(tmp_path):
     res = run(tmp_path, [node("other", 8)], "entry")
     assert res.returncode == 1
