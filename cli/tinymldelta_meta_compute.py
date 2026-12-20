@@ -9,12 +9,14 @@ from typing import Tuple, Optional, List
 
 _TFLITE_OK = False
 try:
-    import tflite  # type: ignore
+    import tflite
+
     _TFLITE_OK = True
 except Exception:
     try:
         from tflite_support import flatbuffers  # noqa: F401
-        import tflite  # type: ignore
+        import tflite
+
         _TFLITE_OK = True
     except Exception:
         _TFLITE_OK = False
@@ -36,9 +38,20 @@ def _hash_list_u32(items: List[int]) -> int:
 
 def _dtype_size(tensor_type: int) -> int:
     table = {
-        0: 4, 1: 2, 2: 4, 3: 1, 4: 8,
-        6: 1, 7: 2, 8: 8, 9: 1, 10: 8,
-        11: 16, 12: 8, 15: 4, 16: 2,
+        0: 4,
+        1: 2,
+        2: 4,
+        3: 1,
+        4: 8,
+        6: 1,
+        7: 2,
+        8: 8,
+        9: 1,
+        10: 8,
+        11: 16,
+        12: 8,
+        15: 4,
+        16: 2,
     }
     return table.get(tensor_type, 1)
 
@@ -65,9 +78,13 @@ def _is_constant_tensor(model, subgraph, t_idx: int) -> bool:
     return data is not None and len(data) > 0
 
 
-def _collect_model_info(model_buf: bytes, arena_factor: Optional[float]) -> Tuple[int, int, int, int]:
+def _collect_model_info(
+    model_buf: bytes, arena_factor: Optional[float]
+) -> Tuple[int, int, int, int]:
     if not _TFLITE_OK:
-        raise RuntimeError("TFLite schema not available. Install: pip install flatbuffers tflite-support")
+        raise RuntimeError(
+            "TFLite schema not available. Install: pip install flatbuffers tflite-support"
+        )
 
     model = tflite.Model.Model.GetRootAsModel(model_buf, 0)
 
@@ -111,7 +128,9 @@ def _collect_model_info(model_buf: bytes, arena_factor: Optional[float]) -> Tupl
     return abi & 0xFFFF, opset_hash & 0xFFFFFFFF, io_hash & 0xFFFFFFFF, req_arena
 
 
-def compute_from_tflite(path: str, arena_factor: Optional[float] = 1.4) -> Tuple[int, int, int, int]:
+def compute_from_tflite(
+    path: str, arena_factor: Optional[float] = 1.4
+) -> Tuple[int, int, int, int]:
     with open(path, "rb") as f:
         buf = f.read()
     return _collect_model_info(buf, arena_factor)

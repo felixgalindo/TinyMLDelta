@@ -33,8 +33,7 @@ def pct(x):
 
 
 def table_scenarios(rows):
-    by = {(r["scenario"], r["quant"]): r for r in rows
-          if r["scenario"] != "S1_incremental"}
+    by = {(r["scenario"], r["quant"]): r for r in rows if r["scenario"] != "S1_incremental"}
     scen_order = ["S2_domain_shift", "S3_head_update", "S4_quant_recal"]
     names = {
         "S2_domain_shift": "Domain shift (full retrain)",
@@ -56,7 +55,8 @@ def table_scenarios(rows):
                 continue
             out.append(
                 f"{names[s]} & {q} & {int(r['target_bytes']):,} B & "
-                f"{int(r['tmd_bytes']):,} B & {pct(_f(r['tmd_ratio']))} \\\\")
+                f"{int(r['tmd_bytes']):,} B & {pct(_f(r['tmd_ratio']))} \\\\"
+            )
     out += ["\\bottomrule\\end{tabular}\\end{table}"]
     return "\n".join(out)
 
@@ -71,14 +71,14 @@ def table_sweep(rows):
         "\\caption{Patch size vs.\\ fine-tuning epochs (ResNet-8, CIFAR-10)}",
         "\\label{tab:granularity}\\small",
         "\\begin{tabular}{@{}lrrr@{}}\\toprule",
-        "\\textbf{Repr.} & \\textbf{Epochs} & \\textbf{Patch} & "
-        "\\textbf{Ratio} \\\\ \\midrule",
+        "\\textbf{Repr.} & \\textbf{Epochs} & \\textbf{Patch} & " "\\textbf{Ratio} \\\\ \\midrule",
     ]
     for q in ("float32", "int8"):
         for r in sorted(by_q.get(q, []), key=lambda x: int(x["detail"][2:])):
             ep = r["detail"][2:]
-            out.append(f"{q} & {ep} & {int(r['tmd_bytes']):,} B & "
-                       f"{pct(_f(r['tmd_ratio']))} \\\\")
+            out.append(
+                f"{q} & {ep} & {int(r['tmd_bytes']):,} B & " f"{pct(_f(r['tmd_ratio']))} \\\\"
+            )
     out += ["\\bottomrule\\end{tabular}\\end{table}"]
     return "\n".join(out)
 
@@ -96,12 +96,15 @@ def table_baselines(rows):
     for r in rows:
         if r["quant"] != "int8":
             continue
-        def b(k):
+
+        def b(k, r=r):
             v = _f(r.get(k))
             return f"{int(v):,} B" if v is not None else "---"
+
         out.append(
             f"{r['scenario'].replace('_', ' ')} & {b('tmd_bytes')} & "
-            f"{b('gzip_full_bytes')} & {b('bsdiff_bytes')} & {b('detools_bytes')} \\\\")
+            f"{b('gzip_full_bytes')} & {b('bsdiff_bytes')} & {b('detools_bytes')} \\\\"
+        )
     out += ["\\bottomrule\\end{tabular}\\end{table}"]
     return "\n".join(out)
 

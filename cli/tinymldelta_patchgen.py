@@ -44,12 +44,12 @@ import argparse
 import os
 import struct
 import zlib
-from typing import Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # Try to import optional TFLite-aware metadata helper.
 # If not available, we degrade gracefully and skip auto-meta.
 try:
-    from tinymldelta_meta_compute import compute_from_tflite  # type: ignore
+    from tinymldelta_meta_compute import compute_from_tflite
 except Exception:
     compute_from_tflite = None  # type: ignore
 
@@ -75,7 +75,7 @@ ENC_LZ4 = 2  # raw LZ4 block (device needs TMD_FEAT_LZ4TINY)
 # Header flag bit: the patch body is a COPY/ADD opcode stream (structure-aware,
 # serialization-reshuffle-robust) instead of positional overwrite chunks.
 FLAG_COPYADD = 0x0001
-OP_ADD = 0   # [op u8=0][enc u8][len u32][crc u32?][data...]  -> write decoded at cursor
+OP_ADD = 0  # [op u8=0][enc u8][len u32][crc u32?][data...]  -> write decoded at cursor
 OP_COPY = 1  # [op u8=1][src_off u32][len u32]                -> copy from active slot
 
 #: Max encoded payload per chunk. The chunk `len` field is uint16, so a single
@@ -84,11 +84,14 @@ MAX_CHUNK_LEN = 0xFFFF  # 65535
 
 # Optional LZ4 block encoder (PatchGen side). The device decodes with its tiny
 # LZ4 decoder when TMD_FEAT_LZ4TINY is enabled. Absent -> LZ4 simply unavailable.
+lz4_compress: Optional[Callable[[bytes], bytes]]
 try:
     import lz4.block as _lz4block
 
-    def lz4_compress(data: bytes):
+    def _lz4_block_compress(data: bytes) -> bytes:
         return _lz4block.compress(data, store_size=False)
+
+    lz4_compress = _lz4_block_compress
 except Exception:  # pragma: no cover - optional dependency
     lz4_compress = None
 
@@ -102,6 +105,7 @@ TMD_META_IO_HASH = 0x04
 # --------------------------------------------------------------------------- #
 #                          RLE compression helpers                            #
 # --------------------------------------------------------------------------- #
+
 
 def rle_encode(data: bytes) -> bytes:
     """Encode a byte string using a simple RLE scheme.
@@ -139,6 +143,7 @@ def rle_encode(data: bytes) -> bytes:
 #                          Diff / coalescing helpers                          #
 # --------------------------------------------------------------------------- #
 
+
 def find_diffs(base: bytes, target: bytes, merge_gap: int = 16):
     """Identify byte ranges where target differs from base.
 
@@ -155,7 +160,7 @@ def find_diffs(base: bytes, target: bytes, merge_gap: int = 16):
     Returns:
         List of (offset, bytes) pairs describing the new data to write.
     """
-    diffs = []
+    diffs: List[Tuple[int, bytearray]] = []
     i = 0
     n = min(len(base), len(target))
     while i < n:
@@ -164,13 +169,13 @@ def find_diffs(base: bytes, target: bytes, merge_gap: int = 16):
             i += 1
             while i < n and base[i] != target[i]:
                 i += 1
-            diffs.append([start, bytearray(target[start:i])])
+            diffs.append((start, bytearray(target[start:i])))
         else:
             i += 1
 
     # If target is longer, append the tail as a diff.
     if len(target) > n:
-        diffs.append([n, bytearray(target[n:])])
+        diffs.append((n, bytearray(target[n:])))
 
     if not diffs:
         return []
@@ -185,7 +190,7 @@ def find_diffs(base: bytes, target: bytes, merge_gap: int = 16):
             merged[-1][1].extend(target[prev_end:off])
             merged[-1][1].extend(data)
         else:
-            merged.append([off, data])
+            merged.append((off, data))
     return [(off, bytes(data)) for off, data in merged]
 
 
@@ -196,19 +201,20 @@ def build_copyadd_ops(base: bytes, target: bytes, min_copy: int = 16, k: int = 8
     literal runs. Robust to serialization offset shifts: a shifted-but-identical
     region becomes a single large COPY instead of a ~100% byte diff.
     """
-    index = {}
-    for i in range(len(base) - k + 1):       # first position of each k-gram
-        kg = base[i:i + k]
+    index: Dict[bytes, int] = {}
+    for i in range(len(base) - k + 1):  # first position of each k-gram
+        kg = base[i : i + k]
         if kg not in index:
             index[kg] = i
 
-    ops = []
+    # ("COPY", src_off, length) or ("ADD", literal_bytes)
+    ops: List[Tuple[Any, ...]] = []
     lit = bytearray()
     i, n = 0, len(target)
     while i < n:
         m_off, m_len = -1, 0
         if i + k <= n:
-            cand = index.get(target[i:i + k])
+            cand = index.get(target[i : i + k])
             if cand is not None:
                 j = 0
                 lim = min(n - i, len(base) - cand)
@@ -230,8 +236,7 @@ def build_copyadd_ops(base: bytes, target: bytes, min_copy: int = 16, k: int = 8
     return ops
 
 
-def write_copyadd_patch(out_path: str, base: bytes, target: bytes,
-                        algo: str, min_copy: int = 16):
+def write_copyadd_patch(out_path: str, base: bytes, target: bytes, algo: str, min_copy: int = 16):
     """Write a COPY/ADD opcode-stream patch atomically. Returns the op list."""
     ops = build_copyadd_ops(base, target, min_copy=min_copy)
     if len(ops) > 0xFFFF:
@@ -248,8 +253,20 @@ def write_copyadd_patch(out_path: str, base: bytes, target: bytes,
     tmp = out_path + ".tmp"
     try:
         with open(tmp, "wb") as f:
-            f.write(struct.pack(HDR_FMT, 1, algo_v, len(ops), len(base),
-                                len(target), base_chk, tgt_chk, 0, FLAG_COPYADD))
+            f.write(
+                struct.pack(
+                    HDR_FMT,
+                    1,
+                    algo_v,
+                    len(ops),
+                    len(base),
+                    len(target),
+                    base_chk,
+                    tgt_chk,
+                    0,
+                    FLAG_COPYADD,
+                )
+            )
             for op in ops:
                 if op[0] == "COPY":
                     _, src, length = op
@@ -274,6 +291,7 @@ def write_copyadd_patch(out_path: str, base: bytes, target: bytes,
 # --------------------------------------------------------------------------- #
 #                             Metadata (TLV)                                  #
 # --------------------------------------------------------------------------- #
+
 
 def tlv(tag: int, payload: bytes) -> bytes:
     """Build a single TLV record.
@@ -300,6 +318,7 @@ def tlv(tag: int, payload: bytes) -> bytes:
 #                         Debug / header inspection                           #
 # --------------------------------------------------------------------------- #
 
+
 def validate_patch_file(path: str, expected_chunks: int) -> None:
     """Re-parse a written patch and confirm it is internally consistent.
 
@@ -312,9 +331,7 @@ def validate_patch_file(path: str, expected_chunks: int) -> None:
     hs = struct.calcsize(HDR_FMT)
     if len(buf) < hs:
         raise ValueError("patch shorter than header")
-    (_v, algo, chunks_n, _bl, _tl, _bc, _tc, meta_len, _fl) = struct.unpack(
-        HDR_FMT, buf[:hs]
-    )
+    (_v, algo, chunks_n, _bl, _tl, _bc, _tc, meta_len, _fl) = struct.unpack(HDR_FMT, buf[:hs])
     if chunks_n != expected_chunks:
         raise ValueError(f"header chunks_n={chunks_n} != written {expected_chunks}")
     has_crc = 1 if algo == ALGO_CRC32 else 0
@@ -323,7 +340,7 @@ def validate_patch_file(path: str, expected_chunks: int) -> None:
     for i in range(chunks_n):
         if pos + cs > len(buf):
             raise ValueError(f"truncated chunk header at idx {i}")
-        _off, ln, _enc, _hc = struct.unpack(CHUNK_FMT, buf[pos:pos + cs])
+        _off, ln, _enc, _hc = struct.unpack(CHUNK_FMT, buf[pos : pos + cs])
         pos += cs + (4 if has_crc else 0) + ln
         if pos > len(buf):
             raise ValueError(f"truncated chunk payload at idx {i}")
@@ -351,8 +368,9 @@ def debug_print_patch_header(path: str) -> None:
         print(f"[TinyMLDelta] Patch too small to contain header: {path}")
         return
 
-    v, algo, chunks_n, base_len, target_len, base_chk, tgt_chk, meta_len, flags = \
-        struct.unpack(HDR_FMT, hdr_bytes)
+    v, algo, chunks_n, base_len, target_len, base_chk, tgt_chk, meta_len, flags = struct.unpack(
+        HDR_FMT, hdr_bytes
+    )
 
     # Print a short hex dump of the first 16 bytes
     first16 = " ".join(f"{b:02x}" for b in hdr_bytes[:16])
@@ -373,6 +391,7 @@ def debug_print_patch_header(path: str) -> None:
 #                              Main entry point                               #
 # --------------------------------------------------------------------------- #
 
+
 def main() -> None:
     """CLI entry point for TinyMLDelta patch generator.
 
@@ -383,9 +402,7 @@ def main() -> None:
       4) Applies manual metadata overrides, if provided.
       5) Encodes everything into the TinyMLDelta patch wire format.
     """
-    ap = argparse.ArgumentParser(
-        description="TinyMLDelta patch generator (TFLite-first)."
-    )
+    ap = argparse.ArgumentParser(description="TinyMLDelta patch generator (TFLite-first).")
     ap.add_argument("base", help="base .tflite path (or any binary)")
     ap.add_argument("target", help="target .tflite path (or any binary)")
     ap.add_argument("out", help="output patch file path")
@@ -405,7 +422,7 @@ def main() -> None:
         "--copy-add",
         action="store_true",
         help="emit a COPY/ADD opcode stream (structure-aware; handles offset "
-             "shifts/growth; device needs TMD_FEAT_COPYADD)",
+        "shifts/growth; device needs TMD_FEAT_COPYADD)",
     )
     ap.add_argument(
         "--lz4",
@@ -486,7 +503,7 @@ def main() -> None:
     diffs = find_diffs(base, target, merge_gap=args.merge_gap)
 
     # 3) Coalesce very small diffs into their predecessor if close enough
-    coalesced = []
+    coalesced: List[Tuple[int, bytes]] = []
     for off, data in diffs:
         if (
             coalesced
@@ -494,7 +511,7 @@ def main() -> None:
             and (off <= coalesced[-1][0] + len(coalesced[-1][1]) + args.merge_gap)
         ):
             prev_off, prev_data = coalesced[-1]
-            gap = target[prev_off + len(prev_data):off]
+            gap = target[prev_off + len(prev_data) : off]
             coalesced[-1] = (prev_off, prev_data + gap + data)
         else:
             coalesced.append((off, data))
@@ -516,8 +533,10 @@ def main() -> None:
     auto_req_arena = auto_abi = auto_opset = auto_io = None
     if args.auto_meta:
         if compute_from_tflite is None:
-            print("[TinyMLDelta] Warning: auto-meta requested but "
-                  "tinymldelta_meta_compute.compute_from_tflite() is unavailable.")
+            print(
+                "[TinyMLDelta] Warning: auto-meta requested but "
+                "tinymldelta_meta_compute.compute_from_tflite() is unavailable."
+            )
         else:
             try:
                 auto_abi, auto_opset, auto_io, auto_req_arena = compute_from_tflite(
@@ -557,8 +576,10 @@ def main() -> None:
     #    (each written contiguously at off + sub-offset) before encoding.
     use_lz4 = args.lz4 and lz4_compress is not None
     if args.lz4 and lz4_compress is None:
-        print("[TinyMLDelta] Warning: --lz4 requested but the lz4 package is "
-              "unavailable; falling back to RAW/RLE.")
+        print(
+            "[TinyMLDelta] Warning: --lz4 requested but the lz4 package is "
+            "unavailable; falling back to RAW/RLE."
+        )
     # When LZ4 is on, split to the LZ4 window so each block fits the device's
     # decode buffer; otherwise split to the uint16 chunk-length cap.
     split_win = min(args.lz4_window, MAX_CHUNK_LEN) if use_lz4 else MAX_CHUNK_LEN
@@ -566,12 +587,12 @@ def main() -> None:
     chunks = []
     for off, raw in diffs:
         for s in range(0, len(raw), split_win):
-            seg = raw[s:s + split_win]
-            enc, data = ENC_RAW, seg          # candidate: raw
+            seg = raw[s : s + split_win]
+            enc, data = ENC_RAW, seg  # candidate: raw
             rle = rle_encode(seg)
-            if len(rle) < len(data):          # candidate: RLE
+            if len(rle) < len(data):  # candidate: RLE
                 enc, data = ENC_RLE, rle
-            if use_lz4:                        # candidate: LZ4
+            if use_lz4 and lz4_compress is not None:  # candidate: LZ4
                 lz = lz4_compress(seg)
                 if lz is not None and len(lz) < len(data) and len(lz) <= MAX_CHUNK_LEN:
                     enc, data = ENC_LZ4, lz
@@ -600,9 +621,7 @@ def main() -> None:
                 out.write(meta)
             for off, enc, data in chunks:
                 if len(data) > MAX_CHUNK_LEN:
-                    raise ValueError(
-                        f"chunk payload {len(data)} exceeds {MAX_CHUNK_LEN}"
-                    )
+                    raise ValueError(f"chunk payload {len(data)} exceeds {MAX_CHUNK_LEN}")
                 chdr = struct.pack(CHUNK_FMT, off, len(data), enc, chunk_has_crc)
                 out.write(chdr)
                 if chunk_has_crc:

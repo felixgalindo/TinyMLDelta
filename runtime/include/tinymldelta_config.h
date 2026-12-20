@@ -10,7 +10,7 @@
  *   • Integrity algorithms (CRC32, SHA-256, CMAC)
  *   • Compression options (RLE, optional LZ4Tiny)
  *   • Flash geometry (scratch buffer, alignments, sector size)
- *   • Journal/logging enable flags
+ *   • Logging and the reserved journal hooks
  *   • Firmware-side guardrail limits (arena size, ABI version, op-set hash)
  *
  * MCU ports may override any value below at compile time (e.g., via
@@ -38,25 +38,26 @@
  * Exactly *one* of these must be enabled.
  */
 #ifndef TMD_NO_CHECK
-#define TMD_NO_CHECK      0
+#define TMD_NO_CHECK 0
 #endif
 #ifndef TMD_USE_CRC32
-#define TMD_USE_CRC32     1     /* Default: CRC32 is lightweight + MCU-friendly */
+#define TMD_USE_CRC32 1     /* Default: CRC32 is lightweight + MCU-friendly */
 #endif
 #ifndef TMD_USE_CMAC_CRC
-#define TMD_USE_CMAC_CRC  0
+#define TMD_USE_CMAC_CRC 0
 #endif
 #ifndef TMD_USE_SHA256
-#define TMD_USE_SHA256    0
+#define TMD_USE_SHA256 0
 #endif
 
 #if (TMD_NO_CHECK + TMD_USE_CRC32 + TMD_USE_CMAC_CRC + TMD_USE_SHA256) != 1
-#error "Pick exactly ONE of: TMD_NO_CHECK, TMD_USE_CRC32, TMD_USE_CMAC_CRC, TMD_USE_SHA256"
+#error \
+    "Pick exactly ONE of: TMD_NO_CHECK, TMD_USE_CRC32, TMD_USE_CMAC_CRC, TMD_USE_SHA256"
 #endif
 
 /* Optional COSE signatures (future OTA authenticity layer). */
 #ifndef TMD_USE_COSE_SIG
-#define TMD_USE_COSE_SIG  0
+#define TMD_USE_COSE_SIG 0
 #endif
 
 /* --------------------------------------------------------------------------
@@ -67,23 +68,23 @@
  * LZ4Tiny: Placeholder for future compressed chunk formats.
  */
 #ifndef TMD_FEAT_RLE
-#define TMD_FEAT_RLE      1
+#define TMD_FEAT_RLE 1
 #endif
 #ifndef TMD_FEAT_LZ4TINY
-#define TMD_FEAT_LZ4TINY  0
+#define TMD_FEAT_LZ4TINY 0
 #endif
 
 /* COPY/ADD opcode-stream apply (structure-aware; handles serialization offset
  * shifts and model growth). Opt-in; the positional chunk path is unaffected. */
 #ifndef TMD_FEAT_COPYADD
-#define TMD_FEAT_COPYADD  0
+#define TMD_FEAT_COPYADD 0
 #endif
 
 /* Verify the active slot matches the patch's base digest before applying, so a
  * patch built for a different base model is rejected (not silently misapplied).
  * Costs one extra read+CRC of the base slot per apply. */
 #ifndef TMD_FEAT_VERIFY_BASE
-#define TMD_FEAT_VERIFY_BASE  1
+#define TMD_FEAT_VERIFY_BASE 1
 #endif
 
 /* Cryptographic patch-authenticity verification (signature). When enabled, the
@@ -93,49 +94,53 @@
  * Ed25519/ECDSA, or a secure element / SUIT+COSE verifier). Opt-in: products
  * that need authenticity enable this; integrity-only builds leave it off. */
 #ifndef TMD_FEAT_VERIFY_SIG
-#define TMD_FEAT_VERIFY_SIG   0
+#define TMD_FEAT_VERIFY_SIG 0
 #endif
 
 /* --------------------------------------------------------------------------
  *  Flash & Buffer Geometry
  * --------------------------------------------------------------------------
  *
- * TMD_SCRATCH_SZ   — RAM scratch buffer for decoding chunks (RLE/LZ4Tiny).
- * TMD_ALIGN_WRITE  — Ensure writes align to flash driver requirements.
+ * TMD_SCRATCH_SZ   — RAM buffer for decoding chunks (RLE/LZ4Tiny) and for the
+ *                    COPY/ADD slot writer, whose writes it batches. The
+ *                    port's write-block size (tmd_layout_t.write_block) must
+ *                    divide it.
  * TMD_SECTOR_SZ    — Typical MCU flash erase sector size (4 KiB default).
  */
 #ifndef TMD_SCRATCH_SZ
-#define TMD_SCRATCH_SZ    1024
+#define TMD_SCRATCH_SZ 1024
 #endif
 /* LZ4 (TMD_FEAT_LZ4TINY) decode window: max decoded bytes per LZ4 chunk. Each
  * LZ4 chunk is an independent block whose decoded size fits this buffer, so
  * back-references stay in RAM (no flash reads). PatchGen must split to <= this. */
 #ifndef TMD_LZ4_WINDOW
-#define TMD_LZ4_WINDOW    4096
-#endif
-#ifndef TMD_ALIGN_WRITE
-#define TMD_ALIGN_WRITE   4
+#define TMD_LZ4_WINDOW 4096
 #endif
 #ifndef TMD_SECTOR_SZ
-#define TMD_SECTOR_SZ     4096     /* Common value for most MCUs */
+#define TMD_SECTOR_SZ 4096     /* Common value for most MCUs */
 #endif
 
 /* --------------------------------------------------------------------------
  *  Journal & Diagnostics
  * --------------------------------------------------------------------------
  *
- * Journaling enables crash-safe model updates. The journal tracks:
- *   • which patch is being applied
- *   • the next chunk index
- *   • which slot is the target
+ * Power-loss recovery needs no journal: the core never writes the active
+ * slot, and flips to the new one only after the target digest check passes.
+ * If power fails during a build, the active slot is intact and the same patch
+ * can be applied again from the start.
  *
- * Logging is optional; useful for debugging or POSIX simulations.
+ * TMD_FEAT_JOURNAL adds the journal_* hooks to tmd_ports_t. The core does not
+ * call them; they are reserved for resuming an apply from staged storage
+ * (roadmap 4.2). Leave it 0.
+ *
+ * TMD_FEAT_LOG routes the core's diagnostics to the port's log hook. Off by
+ * default: the log strings are larger than the rest of the core.
  */
 #ifndef TMD_FEAT_JOURNAL
-#define TMD_FEAT_JOURNAL  1
+#define TMD_FEAT_JOURNAL 0
 #endif
 #ifndef TMD_FEAT_LOG
-#define TMD_FEAT_LOG      1
+#define TMD_FEAT_LOG 0
 #endif
 
 /* --------------------------------------------------------------------------
@@ -146,27 +151,27 @@
  * tinymldelta_core.c.
  */
 #if TMD_USE_CRC32 || TMD_USE_CMAC_CRC
-  #ifndef TMD_FEAT_CRC32
-  #define TMD_FEAT_CRC32  1
-  #endif
+#ifndef TMD_FEAT_CRC32
+#define TMD_FEAT_CRC32 1
+#endif
 #else
-  #define TMD_FEAT_CRC32  0
+#define TMD_FEAT_CRC32 0
 #endif
 
 #if TMD_USE_CMAC_CRC
-  #ifndef TMD_FEAT_AES_CMAC
-  #define TMD_FEAT_AES_CMAC 1
-  #endif
+#ifndef TMD_FEAT_AES_CMAC
+#define TMD_FEAT_AES_CMAC 1
+#endif
 #else
-  #define TMD_FEAT_AES_CMAC 0
+#define TMD_FEAT_AES_CMAC 0
 #endif
 
 #if TMD_USE_SHA256
-  #ifndef TMD_FEAT_SHA256
-  #define TMD_FEAT_SHA256 1
-  #endif
+#ifndef TMD_FEAT_SHA256
+#define TMD_FEAT_SHA256 1
+#endif
 #else
-  #define TMD_FEAT_SHA256 0
+#define TMD_FEAT_SHA256 0
 #endif
 
 #if TMD_FEAT_AES_CMAC && TMD_FEAT_SHA256
@@ -189,23 +194,23 @@
  */
 
 #ifndef TMD_FIRMWARE_ARENA_BYTES
-#define TMD_FIRMWARE_ARENA_BYTES  (64 * 1024)   /* Example: 64 KiB arena */
+#define TMD_FIRMWARE_ARENA_BYTES (64 * 1024)   /* Example: 64 KiB arena */
 #endif
 
 #ifndef TMD_FIRMWARE_TFLM_ABI
-#define TMD_FIRMWARE_TFLM_ABI      1            /* TFLM schema/ABI major */
+#define TMD_FIRMWARE_TFLM_ABI 1            /* TFLM schema/ABI major */
 #endif
 
 #ifndef TMD_FIRMWARE_OPSET_HASH
-#define TMD_FIRMWARE_OPSET_HASH    0u           /* 0 disables opset guardrail */
+#define TMD_FIRMWARE_OPSET_HASH 0u           /* 0 disables opset guardrail */
 #endif
 
 #ifndef TMD_ENFORCE_IO_HASH
-#define TMD_ENFORCE_IO_HASH        0            /* Enable if you need shape/type strictness */
+#define TMD_ENFORCE_IO_HASH 0            /* Enable if you need shape/type strictness */
 #endif
 
 #ifndef TMD_FIRMWARE_IO_HASH
-#define TMD_FIRMWARE_IO_HASH       0u           /* 0 = disabled */
+#define TMD_FIRMWARE_IO_HASH 0u           /* 0 = disabled */
 #endif
 
 #endif /* TINYMLDELTA_CONFIG_H_ */

@@ -1,50 +1,73 @@
 # Tests
 
-Unit + integration tests for TinyMLDelta, run in CI (`.github/workflows/ci.yml`)
-and reproducible locally.
+Unit, integration, lint and size checks for TinyMLDelta. CI
+(`.github/workflows/ci.yml`) runs the same scripts listed here, so any failure
+can be reproduced locally.
 
 ## Layout
 
 | Path | What |
 |------|------|
-| `python/` | pytest for PatchGen: diff/RLE/chunk-splitting units, atomic-write, **LZ4** + **COPY/ADD** + **ONNX** roundtrips (patch → apply → equals target) |
-| `python/applier.py` | pure-Python reference applier (oracle): positional + RLE + LZ4 + COPY/ADD |
-| `c/unit_tests.c` | **per-function C unit tests** (statics via `#include` of the core): `tmd_rle_decoded_len`, `tmd_rle_decode_write`, `tmd_lz4_block_decode`, `tmd_check_guardrails`, `tmd_verify_sig` |
-| `c/core_apply_harness.cpp` | applies a `.tmd` via the **real C core** (in-memory flash port) |
-| `c/run_core_tests.sh` | drives the core byte-exact over identical / scattered / growth / shrink / RLE / >64 KB / **copyadd** / **lz4** cases, plus a **wrongbase** rejection (base-digest) negative test |
-| `run_all.sh` | runs everything CI runs (minus valgrind, which is Linux-only) |
+| `python/` | pytest for PatchGen: diff/RLE/chunk-splitting units, atomic write, **LZ4**, **COPY/ADD** and **ONNX** round-trips (patch, apply, compare with target) |
+| `python/applier.py` | Pure-Python reference applier used as the oracle: positional, RLE, LZ4 and COPY/ADD, with base and target digest checks |
+| `c/unit_tests.c` | Per-function C unit tests; reaches the core's `static` helpers by including the core source: range check, flash CRC, the COPY/ADD block writer, RLE length and streaming decode, LZ4 block decode, guardrails, signature hook |
+| `c/run_unit_tests.sh` | Builds and runs the unit tests |
+| `c/core_apply_harness.cpp` | Applies one patch, or two in a row (`--then`), through the real C core on a test port. Checks the expected status (`--expect`), that the source slot is never written, and that the active slot moves only on success; NOR options set the write block, an older model in the inactive slot, lenient programming and a failing flash operation |
+| `c/run_core_tests.sh` | Drives the core byte-exact over identical, scattered, growth, shrink, RLE, >64 KB, COPY/ADD and LZ4 cases: each case's own patch type on the RAM port (also with CRC32 compiled out), and its COPY/ADD patch on the NOR port at write blocks 1, 4 and 8 and over an older model. Then two updates in a row, restarts after a flash failure part-way through a build, and rejections: wrong base, wrong target digest, oversized target, wrapping record ranges, COPY/ADD records that run past the slot end, a write block that does not divide the slot, positional patches on NOR, flash failures |
+| `c/craft_patch.py` | Writes otherwise valid patches with one bad record or header field, for the rejection cases |
+| `c/ports/tmd_port_nor.h` | NOR-flash simulator port: sector erase, whole write blocks, each block programmed once between erases (or AND-programmed in lenient mode); counts erases and programs per sector; fault injection |
+| `c/ports/tmd_port_ram.h` | RAM-backed test port, for positional patches, which rewrite bytes in place |
+| `c/common.sh` | Shared compiler settings and the strict warning set |
+| `lint/run_lint.sh` | Format check (clang-format, ruff format), ruff, mypy, clang-tidy and cppcheck |
+| `size/measure_size.sh` | Core code size on Cortex-M4 per feature configuration |
+| `run_all.sh` | Every test suite, as CI runs them (except valgrind) |
 
-The two `examples/*/` reference implementations also self-test (their `make test`
-exits non-zero on any unexpected result) and are run in CI.
+The two `examples/*/` reference implementations (`capability_envelope`,
+`io_schema`) and the POSIX port (`examples/posix/`) also self-test: `make test`
+exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
+POSIX self-test applies a patch and its reverse to a temporary flash image and
+checks the slot marker after each.
 
-Coverage: 24 pytest + 17 C unit + 10 C integration cases + 2 example self-tests.
+Current counts: 26 pytest, 34 C unit checks, 80 C integration cases, 3 example
+self-tests.
 
 ## Run locally
 
+First time:
+
 ```bash
-# everything (uses your python; pass PY to choose one)
-PY=.tinyenv/bin/python tests/run_all.sh
-
-# under AddressSanitizer + UndefinedBehaviorSanitizer
-SAN=1 PY=.tinyenv/bin/python tests/run_all.sh
-
-# just the Python suite with coverage
-.tinyenv/bin/python -m pytest tests/python -q --cov --cov-config=tests/.coveragerc
+pip install -r tests/requirements.txt lz4      # tests
+pip install -r tests/requirements-lint.txt     # lint tools (cppcheck: package manager)
 ```
 
-First time: `pip install -r tests/requirements.txt` (pytest, pytest-cov).
+Then:
+
+```bash
+tests/run_all.sh                       # everything
+SAN=1 tests/run_all.sh                 # C tests under ASan + UBSan
+tests/lint/run_lint.sh                 # format check, lint and static analysis
+tests/size/measure_size.sh             # needs arm-none-eabi-gcc
+python -m pytest tests/python -q --cov --cov-config=tests/.coveragerc
+```
+
+All scripts honour `CC`, `CXX`, `MAKE` and `PY`; `CC` and `CXX` may contain
+arguments, for example `CC="clang -isysroot <sdk>"`. Builds of the core and the C
+tests always add C99 and the strict warning set from `c/common.sh` with
+`-Werror`, even when you override `CFLAGS`. The example self-tests build with
+their own Makefile flags (`-std=c99 -Wall -Wextra`).
 
 ## What CI runs
 
-| Job | Tools |
-|-----|-------|
-| `python-tests` | pytest + coverage (xml artifact) |
-| `c-sanitizers` (gcc, clang) | examples + core under ASan + UBSan |
-| `c-valgrind` | examples + core under valgrind (`--leak-check=full`) |
-| `c-coverage` | core built `--coverage`, lcov HTML artifact |
+| Job | What |
+|-----|------|
+| `python-tests` | pytest with coverage (XML artifact) |
+| `c-sanitizers` (gcc, clang) | unit tests, examples and core integration under ASan + UBSan |
+| `c-valgrind` | unit tests, examples and core integration under valgrind (`--leak-check=full`) |
+| `c-coverage` | unit and integration tests built `--coverage`; gcovr HTML artifact; fails below 70% core line coverage |
+| `lint` | `tests/lint/run_lint.sh` with every tool required |
 
 ## Notes
 
-- valgrind and lcov are Linux-only; on macOS use `SAN=1` for memory checking.
-- The C core test is TF-free: base/target are arbitrary byte blobs, so it
-  exercises the wire format and apply path without TensorFlow.
+- valgrind is Linux-only; on macOS use `SAN=1` for memory checking.
+- The C core tests do not need TensorFlow: base and target are arbitrary byte
+  blobs, so they exercise the wire format and apply path directly.
