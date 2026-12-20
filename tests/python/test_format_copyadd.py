@@ -1,0 +1,349 @@
+"""COPY/ADD format: PatchGen's writer and validator, and the reference applier.
+
+The format (docs/wire-format.md) is a COPY/ADD record stream with varint fields,
+ADD payloads in RAW, RLE or LZ4, no per-record CRC, and a CRC-32 over the whole
+patch in a 4-byte trailer.
+"""
+
+import importlib
+import random
+import struct
+import subprocess
+import sys
+import zlib
+
+import pytest
+from applier import apply_patch, read_varint
+from conftest import PATCHGEN
+
+pg = importlib.import_module("tinymldelta_patchgen")
+
+CA = ["--format", "copyadd"]
+HS = struct.calcsize(pg.HDR_FMT)
+
+
+def _rand(n: int, seed: int) -> bytes:
+    r = random.Random(seed)
+    return bytes(r.randrange(256) for _ in range(n))
+
+
+def _seal(body: bytes) -> bytes:
+    """Append the trailer CRC to a patch body."""
+    return body + struct.pack("<I", zlib.crc32(body) & 0xFFFFFFFF)
+
+
+def _reseal(patch: bytes) -> bytes:
+    """Recompute the trailer CRC after editing a patch, so the edit is what fails."""
+    return _seal(patch[:-4])
+
+
+def _records_start(patch: bytes) -> int:
+    meta_len = struct.unpack(pg.HDR_FMT, patch[:HS])[7]
+    return HS + meta_len
+
+
+# --- varints ---------------------------------------------------------------- #
+
+BOUNDARIES = [0, 1, 127, 128, 16383, 16384, 2**21 - 1, 2**21, 2**28 - 1, 2**28, 2**32 - 1]
+
+
+@pytest.mark.parametrize("value", BOUNDARIES)
+def test_varint_roundtrip(value):
+    enc = pg.encode_varint(value)
+    assert 1 <= len(enc) <= 5
+    assert pg.decode_varint(enc, 0) == (value, len(enc))
+    assert read_varint(enc, 0, len(enc)) == (value, len(enc))
+
+
+def test_varint_lengths():
+    assert [len(pg.encode_varint(v)) for v in BOUNDARIES] == [1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+
+
+def test_varint_encode_rejects_out_of_range():
+    for bad in (-1, 2**32):
+        with pytest.raises(ValueError):
+            pg.encode_varint(bad)
+
+
+@pytest.mark.parametrize(
+    "raw, why",
+    [
+        (b"\x80\x00", "over-long"),  # 0 written in two bytes
+        (b"\xff\x80\x00", "over-long"),
+        (b"\x80\x80\x80\x80\x80\x01", "longer than 5"),
+        (b"\xff\xff\xff\xff\x10", "32 bits"),  # 2**32
+        (b"\x80", "truncated"),
+        (b"", "truncated"),
+    ],
+)
+def test_varint_decode_rejects_malformed(raw, why):
+    with pytest.raises(ValueError, match=why):
+        pg.decode_varint(raw, 0)
+    with pytest.raises(ValueError, match=why):
+        read_varint(raw, 0, len(raw))
+
+
+# --- round trips ------------------------------------------------------------ #
+
+
+def _cases():
+    base = bytearray(_rand(8000, 2))
+    scattered = bytearray(base)
+    rng = random.Random(5)
+    for _ in range(150):
+        scattered[rng.randrange(len(scattered))] ^= 0xFF
+    zero_base = _rand(6000, 6)
+    zeroed = bytearray(zero_base)
+    zeroed[1000:3000] = b"\x00" * 2000
+    shift_base = _rand(20000, 9)
+    return {
+        "identical": (bytes(base), bytes(base)),
+        "scattered": (bytes(base), bytes(scattered)),
+        "growth": (bytes(base), bytes(base) + _rand(1200, 4)),
+        "shrink": (bytes(base), bytes(base[:2500])),
+        "zeroed region": (zero_base, bytes(zeroed)),
+        "large fill": (bytes(200_000), bytes(5000) + b"\xab" * 175_000 + bytes(20_000)),
+        "insertion": (shift_base, shift_base[:8000] + _rand(100, 10) + shift_base[8000:]),
+        "empty target": (bytes(base), b""),
+        "from empty base": (b"", _rand(300, 7)),
+    }
+
+
+@pytest.mark.parametrize("name", list(_cases()))
+def test_copyadd_roundtrip(make_patch, name):
+    base, target = _cases()[name]
+    patch = make_patch(base, target, extra=CA)
+    v, _algo, _n, blen, tlen, _b, _t, _m, flags = struct.unpack(pg.HDR_FMT, patch[:HS])
+    assert (v, flags, blen, tlen) == (1, pg.FLAG_COPYADD | pg.FLAG_RECORDS, len(base), len(target))
+    assert apply_patch(base, patch) == target
+
+
+@pytest.mark.parametrize("name", ["zeroed region", "large fill", "scattered"])
+def test_copyadd_roundtrip_lz4(make_patch, name):
+    pytest.importorskip("lz4")
+    base, target = _cases()[name]
+    patch = make_patch(base, target, extra=CA + ["--lz4", "--lz4-window", "4096"])
+    assert apply_patch(base, patch) == target
+
+
+def test_copyadd_add_uses_each_encoding(make_patch):
+    """RAW for noise, RLE for runs, LZ4 for repeated patterns, each where smallest."""
+    pytest.importorskip("lz4")
+    base = _rand(4000, 30)
+    # Three literals kept apart by COPY runs from the base: noise (RAW wins), a
+    # short zero run (RLE: 2 bytes), a repeated pattern (LZ4 wins).
+    target = (
+        _rand(300, 31)
+        + base[0:100]
+        + b"\x00" * 200
+        + base[100:200]
+        + b"0123456789abcdef" * 64
+        + base[200:]
+    )
+    patch = make_patch(base, target, extra=CA + ["--lz4"])
+    encs = {enc for kind, enc, _data in pg.parse_records(patch) if kind == "ADD"}
+    assert encs == {pg.ENC_RAW, pg.ENC_RLE, pg.ENC_LZ4}
+    assert apply_patch(base, patch) == target
+
+
+def test_copyadd_carries_metadata(make_patch):
+    base = _rand(3000, 40)
+    target = base[:1000] + _rand(50, 41) + base[1050:]
+    patch = make_patch(base, target, extra=CA + ["--req-arena", "4096"])
+    want = pg.tlv(pg.TMD_META_REQ_ARENA_BYTES, struct.pack("<I", 4096))
+    assert patch[HS : HS + len(want)] == want
+    assert apply_patch(base, patch) == target
+
+
+def test_copyadd_lz4_records_fit_the_window(make_patch):
+    """Every LZ4 ADD decodes to at most the window, so the device buffer holds it."""
+    pytest.importorskip("lz4")
+    base = bytes(1000)
+    target = bytes(1000) + (b"abcdefgh" * 4000)  # 32 KB of LZ4-friendly literal
+    patch = make_patch(base, target, extra=CA + ["--lz4", "--lz4-window", "1024"])
+    lz4_adds = [d for kind, enc, d in pg.parse_records(patch) if enc == pg.ENC_LZ4]
+    assert lz4_adds
+    from applier import _lz4_block_decode
+
+    assert all(len(_lz4_block_decode(d)) <= 1024 for d in lz4_adds)
+    assert apply_patch(base, patch, lz4_window=1024) == target
+
+
+def test_copyadd_record_count_stays_within_u16(make_patch):
+    """A diff that would need more than 65,535 records still yields an applicable patch."""
+    periods = 33_000  # each: a 16-byte COPY then a 1-byte ADD = 66,000 records
+    base = _rand(periods * 17, 50)
+    noise = _rand(periods, 51)
+    target = b"".join(base[i * 17 : i * 17 + 16] + noise[i : i + 1] for i in range(periods))
+    patch = make_patch(base, target, extra=CA)
+    assert struct.unpack(pg.HDR_FMT, patch[:HS])[2] <= 0xFFFF
+    assert apply_patch(base, patch) == target
+
+
+# --- size against positional chunks ----------------------------------------- #
+
+
+def test_copyadd_not_larger_than_positional(make_patch):
+    """For the C suite's scattered and copyadd_shift cases, COPY/ADD is no
+    larger than the positional patch type each case uses."""
+    base, target = _cases()["scattered"]
+    pos = make_patch(base, target)
+    ca = make_patch(base, target, extra=CA)
+    assert len(ca) <= len(pos), (len(ca), len(pos))
+
+    base, target = _cases()["insertion"]
+    pos = make_patch(base, target, extra=["--copy-add"])
+    ca = make_patch(base, target, extra=CA)
+    assert len(ca) <= len(pos), (len(ca), len(pos))
+
+
+# --- validation and rejection ----------------------------------------------- #
+
+
+def _records_patch(make_patch):
+    base = _rand(5000, 60)
+    target = bytearray(base)
+    target[100:140] = b"\x00" * 40
+    target[3000:3010] = _rand(10, 61)
+    return base, bytes(target), make_patch(base, bytes(target), extra=CA)
+
+
+def test_copyadd_validator(make_patch, tmp_path):
+    _base, _target, patch = _records_patch(make_patch)
+    n = struct.unpack(pg.HDR_FMT, patch[:HS])[2]
+    p = tmp_path / "ca.tmd"
+    p.write_bytes(patch)
+    pg.validate_patch_file(str(p), n)
+    with pytest.raises(ValueError):
+        pg.validate_patch_file(str(p), n + 1)
+    for bad, why in (
+        (patch[:-5], "CRC"),  # truncated
+        (patch + b"\x00", "CRC"),  # trailing byte
+        (_seal(patch[:-4] + b"\x00"), "trailing"),  # a byte after the records
+        (_seal(patch[:-5]), "truncated"),  # the last record cut short
+    ):
+        p.write_bytes(bad)
+        with pytest.raises(ValueError, match=why):
+            pg.validate_patch_file(str(p), n)
+
+
+def test_copyadd_applier_checks_the_whole_patch_crc_first(make_patch):
+    base, _target, patch = _records_patch(make_patch)
+    for i in (HS - 1, _records_start(patch) + 1, len(patch) - 1):
+        bad = bytearray(patch)
+        bad[i] ^= 0x01
+        with pytest.raises(ValueError, match="patch CRC mismatch"):
+            apply_patch(base, bytes(bad))
+    with pytest.raises(ValueError, match="patch CRC mismatch"):
+        apply_patch(base, patch[:-1])
+
+
+def test_copyadd_applier_rejects_malformed_records(make_patch):
+    base, _target, patch = _records_patch(make_patch)
+    start = _records_start(patch)
+    # Unknown flag bits, then a wrong algo: both resealed so only that is wrong.
+    hdr = bytearray(patch)
+    hdr[HS - 2] |= 0x08
+    with pytest.raises(ValueError, match="flags"):
+        apply_patch(base, _reseal(bytes(hdr)))
+    hdr = bytearray(patch)
+    hdr[1] = 0
+    with pytest.raises(ValueError, match="algo"):
+        apply_patch(base, _reseal(bytes(hdr)))
+    # target_len one larger than the records produce: the cursor check fails.
+    # (The digest still matches the real target, so only the length is wrong.)
+    hdr = bytearray(patch)
+    struct.pack_into("<I", hdr, 8, struct.unpack_from("<I", hdr, 8)[0] + 1)
+    with pytest.raises(ValueError, match="target_len"):
+        apply_patch(base, _reseal(bytes(hdr)))
+    # Unknown op.
+    bad = bytearray(patch)
+    bad[start] = 0x07
+    with pytest.raises(ValueError, match="unknown op"):
+        apply_patch(base, _reseal(bytes(bad)))
+    # Over-long varint in the first record's first field.
+    bad = patch[: start + 1] + b"\x80" + patch[start + 1 :]
+    with pytest.raises(ValueError, match="varint"):
+        apply_patch(base, _reseal(bad))
+
+
+def test_copyadd_applier_rejects_lz4_over_the_window(make_patch):
+    pytest.importorskip("lz4")
+    base = bytes(100)
+    target = bytes(100) + b"xyz" * 3000
+    patch = make_patch(base, target, extra=CA + ["--lz4", "--lz4-window", "4096"])
+    assert apply_patch(base, patch, lz4_window=4096) == target
+    with pytest.raises(ValueError, match="window"):
+        apply_patch(base, patch, lz4_window=64)
+
+
+def test_copyadd_needs_crc32(tmp_path):
+    (tmp_path / "b").write_bytes(bytes(100))
+    (tmp_path / "t").write_bytes(bytes(99) + b"\x01")
+    res = subprocess.run(
+        [
+            sys.executable,
+            PATCHGEN,
+            str(tmp_path / "b"),
+            str(tmp_path / "t"),
+            str(tmp_path / "p.tmd"),
+            "--format",
+            "copyadd",
+            "--algo",
+            "none",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 2
+    assert "--algo" in res.stderr
+    assert not (tmp_path / "p.tmd").exists()
+
+
+# Runs PatchGen with the lz4 package hidden, as on a machine without it.
+_NO_LZ4 = (
+    "import runpy, sys; sys.modules['lz4'] = None; sys.modules['lz4.block'] = None; "
+    "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+)
+
+
+@pytest.mark.parametrize("fmt", ["positional", "copyadd"])
+def test_lz4_without_the_package_is_an_error(tmp_path, fmt):
+    (tmp_path / "b").write_bytes(bytes(100))
+    (tmp_path / "t").write_bytes(bytes(99) + b"\x01")
+    out = tmp_path / "p.tmd"
+    res = subprocess.run(
+        [sys.executable, "-c", _NO_LZ4, PATCHGEN, str(tmp_path / "b"), str(tmp_path / "t")]
+        + [str(out), "--format", fmt, "--lz4"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert "--lz4 needs the lz4 package" in res.stderr
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("extra", [[], ["--copy-add"]], ids=["positional", "copyadd"])
+def test_format_positional_is_the_default(make_patch, extra):
+    """`--format positional` writes the same bytes as no `--format`, for both
+    version-1 bodies before the COPY/ADD format."""
+    base, target = _cases()["scattered"]
+    default = make_patch(base, target, extra=extra)
+    assert default[0] == 1
+    assert make_patch(base, target, extra=extra + ["--format", "positional"]) == default
+    assert apply_patch(base, default) == target
+
+
+def test_old_copyadd_add_must_be_raw(make_patch):
+    """The C core accepts only RAW ADD payloads in positional chunks; the
+    reference applier now agrees instead of decoding RLE."""
+    base = _rand(2000, 70)
+    target = base[:500] + _rand(40, 71) + base[540:]
+    patch = bytearray(make_patch(base, target, extra=["--copy-add"]))
+    start = _records_start(bytes(patch))
+    pos = start
+    while patch[pos] != pg.OP_ADD:
+        pos += 9  # skip COPY records
+    patch[pos + 1] = pg.ENC_RLE
+    with pytest.raises(ValueError, match="RAW"):
+        apply_patch(base, bytes(patch))
