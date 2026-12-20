@@ -9,12 +9,12 @@ from typing import Tuple, Optional, List
 
 _TFLITE_OK = False
 try:
-    import tflite  # type: ignore
+    import tflite
     _TFLITE_OK = True
 except Exception:
     try:
         from tflite_support import flatbuffers  # noqa: F401
-        import tflite  # type: ignore
+        import tflite
         _TFLITE_OK = True
     except Exception:
         _TFLITE_OK = False

@@ -1,0 +1,22 @@
+# Tool configuration only. Packaging metadata ([project]) arrives with the pip
+# package (roadmap 6.1).
+
+[tool.ruff]
+target-version = "py39"
+# Chosen to keep the one-time reformat small; the formatter wraps to this width.
+line-length = 100
+extend-exclude = [".tinyenv", "private-research"]
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes and bugbear. Line length is left to the formatter.
+select = ["E", "W", "F", "B"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.9"
+files = ["cli"]
+# Optional dependencies (lz4, tflite, onnx) ship without type information.
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true

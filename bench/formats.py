@@ -83,7 +83,6 @@ def to_flat(w) -> bytes:
 
 
 def to_onnx(w) -> bytes:
-    import onnx
     from onnx import TensorProto, helper, numpy_helper
     inits = [numpy_helper.from_array(v, k) for k, v in w.items()]
     nodes = [

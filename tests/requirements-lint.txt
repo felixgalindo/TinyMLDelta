@@ -1,0 +1,6 @@
+# Lint, format and static-analysis tools, pinned so local runs and CI agree.
+# cppcheck is not on PyPI; install it from your package manager.
+ruff==0.8.1
+mypy==1.18.2
+clang-format==21.1.5
+clang-tidy==21.1.6

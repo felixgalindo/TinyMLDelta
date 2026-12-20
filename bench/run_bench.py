@@ -21,10 +21,8 @@ License: Apache-2.0
 import argparse
 import csv
 import os
-import sys
 import time
 
-import numpy as np
 
 import data
 import scenarios

@@ -1,0 +1,29 @@
+# Fast checks on every commit: whitespace, ruff and mypy.
+#   pip install pre-commit && pre-commit install
+# Versions match tests/requirements-lint.txt. clang-tidy and cppcheck need a
+# compile setup, so they run in tests/lint/run_lint.sh and CI only. The
+# ruff-format and clang-format hooks are added with the reformat of the existing
+# code, so that installing pre-commit now does not reformat unrelated lines.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=512]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.1
+    hooks:
+      - id: ruff
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.18.2
+    hooks:
+      - id: mypy
+        files: ^cli/

@@ -6,7 +6,6 @@ where pytest is invoked from.
 import os
 import subprocess
 import sys
-import tempfile
 
 import pytest
 

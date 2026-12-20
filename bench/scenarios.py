@@ -24,7 +24,6 @@ Author:  Felix Galindo
 License: Apache-2.0
 """
 
-import numpy as np
 from tensorflow import keras
 
 from resnet8 import build_resnet8

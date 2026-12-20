@@ -1,7 +1,10 @@
 # TinyMLDelta – posix-only Makefile (local to this folder)
 # Builds: demo_apply using POSIX/macOS flash backend
 
+# Default to clang, but let CC from the command line or environment win.
+ifeq ($(origin CC),default)
 CC      := clang
+endif
 CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2
 INCLUDES:= -I../../runtime/include -I.
 

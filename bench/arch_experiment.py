@@ -59,12 +59,10 @@ def copy_shared(dst, src):
 
 
 def main():
-    rng = np.random.default_rng(0)
     base = build_resnet8(num_classes=10, input_shape=(32, 32, 3))
     base_tfl = to_tflite_float32(base)
     bw = base.get_weights()
 
-    rep = rng.random((8, 32, 32, 3)).astype("float32")  # unused for float32
     rows = []
 
     def run(name, target_model, note):

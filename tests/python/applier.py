@@ -20,27 +20,35 @@ def _lz4_block_decode(src: bytes) -> bytes:
     out = bytearray()
     sp, n = 0, len(src)
     while sp < n:
-        token = src[sp]; sp += 1
+        token = src[sp]
+        sp += 1
         litlen = token >> 4
         if litlen == 15:
             while True:
-                b = src[sp]; sp += 1; litlen += b
+                b = src[sp]
+                sp += 1
+                litlen += b
                 if b != 255:
                     break
-        out += src[sp:sp + litlen]; sp += litlen
+        out += src[sp:sp + litlen]
+        sp += litlen
         if sp >= n:
             break
-        offset = src[sp] | (src[sp + 1] << 8); sp += 2
+        offset = src[sp] | (src[sp + 1] << 8)
+        sp += 2
         matchlen = token & 0x0F
         if matchlen == 15:
             while True:
-                b = src[sp]; sp += 1; matchlen += b
+                b = src[sp]
+                sp += 1
+                matchlen += b
                 if b != 255:
                     break
         matchlen += 4
         mp = len(out) - offset
         for _ in range(matchlen):
-            out.append(out[mp]); mp += 1
+            out.append(out[mp])
+            mp += 1
     return bytes(out)
 
 

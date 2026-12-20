@@ -96,7 +96,7 @@ def table_baselines(rows):
     for r in rows:
         if r["quant"] != "int8":
             continue
-        def b(k):
+        def b(k, r=r):
             v = _f(r.get(k))
             return f"{int(v):,} B" if v is not None else "---"
         out.append(

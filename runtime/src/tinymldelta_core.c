@@ -14,8 +14,8 @@
 #if TMD_FEAT_LOG
 #define TMD_LOG(...) \
   do { \
-    const tmd_ports_t* P = tmd_ports(); \
-    if (P && P->log) P->log(__VA_ARGS__); \
+    const tmd_ports_t* tmd_log_ports_ = tmd_ports(); \
+    if (tmd_log_ports_ && tmd_log_ports_->log) tmd_log_ports_->log(__VA_ARGS__); \
   } while (0)
 #else
 #define TMD_LOG(...) do {} while (0)
@@ -277,7 +277,7 @@ static tmd_status_t tmd_parse_meta(const uint8_t* buf,
         break;
       case TMD_META_TFLM_ABI:
         if (tlv->len == 2) {
-          meta->tflm_abi = (uint16_t)val[0] | ((uint16_t)val[1] << 8);
+          meta->tflm_abi = (uint16_t)((uint16_t)val[0] | ((uint16_t)val[1] << 8));
           TMD_LOG("TinyMLDelta: meta.tflm_abi=%u\n",
                   (unsigned)meta->tflm_abi);
         }
@@ -360,7 +360,11 @@ static tmd_status_t tmd_check_guardrails(const tmd_meta_state_t* meta) {
             (unsigned)TMD_FIRMWARE_TFLM_ABI);
     return TMD_STATUS_ERR_GUARDRAIL;
   }
+  /* With the default firmware hash of 0 the expansion reads "0u && h && h != 0u",
+   * which cppcheck flags as redundant; the check matters when firmware sets a
+   * hash. The guardrails are reworked in roadmap 1.7. */
   if (TMD_FIRMWARE_OPSET_HASH &&
+      /* cppcheck-suppress knownConditionTrueFalse */
       meta->opset_hash &&
       meta->opset_hash != TMD_FIRMWARE_OPSET_HASH) {
     TMD_LOG("TinyMLDelta: opset hash mismatch\n");
@@ -368,6 +372,7 @@ static tmd_status_t tmd_check_guardrails(const tmd_meta_state_t* meta) {
   }
 #if TMD_ENFORCE_IO_HASH
   if (TMD_FIRMWARE_IO_HASH &&
+      /* cppcheck-suppress knownConditionTrueFalse ; see the opset check above */
       meta->io_hash &&
       meta->io_hash != TMD_FIRMWARE_IO_HASH) {
     TMD_LOG("TinyMLDelta: IO hash mismatch\n");
@@ -652,7 +657,9 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
   (void)next_chunk_idx;
 #endif
 
+#if TMD_FEAT_RLE
   uint8_t scratch[TMD_SCRATCH_SZ];
+#endif
 
   /* Apply chunks. */
   for (uint32_t idx = 0; idx < hdr->chunks_n; ++idx) {
@@ -671,8 +678,8 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
             (unsigned)ch->enc,
             (unsigned)ch->has_crc);
 
-    uint32_t crc_val = 0;
 #if TMD_FEAT_CRC32
+    uint32_t crc_val = 0;
     if (ch->has_crc) {
       if (off + 4 > patch_len) {
         TMD_LOG("TinyMLDelta: not enough data for chunk CRC idx=%lu\n",
@@ -726,6 +733,9 @@ tmd_status_t tmd_apply_patch_from_memory(const uint8_t* patch, size_t patch_len)
                 (unsigned long)addr, (unsigned)ch->len);
         return TMD_STATUS_ERR_FLASH;
       }
+      /* With RLE and LZ4 both compiled out, their branches below are both
+       * "return TMD_STATUS_ERR_UNSUPPORTED", which is intended. */
+      /* NOLINTNEXTLINE(bugprone-branch-clone) */
     } else if (ch->enc == 1) { /* RLE: range-check, then stream decode -> flash */
 #if TMD_FEAT_RLE
       uint32_t dec_len = tmd_rle_decoded_len(enc_data, ch->len);

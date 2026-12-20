@@ -3,17 +3,16 @@
 # cases (TF-free). For each case: generate blobs -> PatchGen -> apply via the
 # core harness -> assert the result equals the target byte-for-byte.
 #
-# Honors CXX / CC / CXXFLAGS so CI can build with sanitizers.
+# Honors CC, CXX, CFLAGS, CXXFLAGS and the warning flags (see common.sh), PY,
+# and RUNNER, which wraps the apply binary (for example valgrind).
 # License: Apache-2.0
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=common.sh
+. "$HERE/common.sh"
 PY="${PY:-python3}"
-CC="${CC:-cc}"
-CXX="${CXX:-c++}"
-CXXFLAGS="${CXXFLAGS:--std=c++11 -O1 -g}"
-CFLAGS="${CFLAGS:--std=c99 -O1 -g}"
 SLOT=262144
 
 # Persistent build dir (BUILD_DIR) keeps object + gcov data for the coverage job;
@@ -24,11 +23,12 @@ else
   WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 fi
 
-INC="-I$ROOT/runtime/include -I$ROOT/examples/UnoQ_TinyMLDeltaDemo/common"
+INC="-I$ROOT/runtime/include -I$HERE/ports"
 
 echo "[build] compiling core + harness"
-$CC $CFLAGS -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1 $INC -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/core.o"
-$CXX $CXXFLAGS $INC -c "$HERE/core_apply_harness.cpp" -o "$WORK/harness.o"
+$CC $CFLAGS $TMD_STD_CFLAGS $TMD_WARN_CFLAGS -DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_COPYADD=1 $INC \
+  -c "$ROOT/runtime/src/tinymldelta_core.c" -o "$WORK/core.o"
+$CXX $CXXFLAGS $TMD_STD_CXXFLAGS $TMD_WARN_CXXFLAGS $INC -c "$HERE/core_apply_harness.cpp" -o "$WORK/harness.o"
 $CXX $CXXFLAGS "$WORK/core.o" "$WORK/harness.o" -o "$WORK/core_apply"
 
 gen() {  # gen <kind> <base.bin> <target.bin>
