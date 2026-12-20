@@ -10,8 +10,9 @@
  *                    INTEGRITY, GUARDRAIL, FLASH, UNSUPPORTED, SIGNATURE or INTERNAL
  *   --then PATCH     after the first patch succeeds, apply PATCH to its result, so
  *                    the second update builds into the slot that holds the base
+ *   --write-block N  write-block size in bytes (default 1). On the RAM port it
+ *                    only sets the write block the layout reports to the core.
  * NOR port build only (-DTMD_TEST_PORT_NOR, see ports/tmd_port_nor.h):
- *   --write-block N  write-block size in bytes (default 1)
  *   --old FILE       program FILE into slot B first, as an older model
  *   --lenient        SPI-NOR-like programming: AND bits, re-programming allowed
  *   --fail-op N      make the Nth erase or program call fail
@@ -153,6 +154,8 @@ int main(int argc, char** argv) {
 #ifdef TMD_TEST_PORT_NOR
   tmd_nor_config cfg;
   const char* old_path = nullptr;
+#else
+  uint32_t ram_write_block = 1;
 #endif
   int i = 1;
   for (; i < argc && strncmp(argv[i], "--", 2) == 0; ++i) {
@@ -172,7 +175,10 @@ int main(int argc, char** argv) {
       if (expect < 0) return usage(argv[0]);
     } else if (opt == "--then") {
       then_path = val;
-#ifdef TMD_TEST_PORT_NOR
+#ifndef TMD_TEST_PORT_NOR
+    } else if (opt == "--write-block") {
+      ram_write_block = (uint32_t)strtoul(val, nullptr, 10);
+#else
     } else if (opt == "--write-block") {
       cfg.write_block = (uint32_t)strtoul(val, nullptr, 10);
     } else if (opt == "--old") {
@@ -213,6 +219,7 @@ int main(int argc, char** argv) {
                 old.size());
 #else
   tmd_mem_setup(base.data(), base.size(), slot);
+  g_layout.write_block = ram_write_block;
 #endif
 
   int st = apply_checked(patch, slot);

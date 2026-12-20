@@ -188,6 +188,25 @@ for c in raw-wrap:PARAM rle-wrap:PARAM lz4-wrap:PARAM copy-wrap:PARAM add-wrap:H
   check "${c%%:*} (ram)" ram "" --expect "${c#*:}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$O" "$SLOT"
 done
 
+# COPY/ADD records whose destination runs past the end of the slot. They run
+# as the second update, which builds into slot A, so a write past its end
+# would land in slot B, the active slot.
+for c in copy-past-slot add-past-slot; do
+  "$PY" "$HERE/craft_patch.py" "$c" "$WORK/targetA.bin" "$WORK/bad.tmd" "$SLOT"
+  for port in ram nor; do
+    check "$c, second update ($port)" "$port" "" --expect PARAM --then "$WORK/bad.tmd" \
+      "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+  done
+done
+
+# A write block that does not divide the write buffer, or the slot address and
+# size, cannot keep the padded last block inside the slot: refused. (On the
+# RAM port --write-block only sets the block the layout reports.)
+check "write block 3 (ram)" ram "" --expect PARAM --write-block 3 \
+  "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$SLOT"
+check "write block 8, slot of 8n+4 bytes (ram)" ram "" --expect PARAM --write-block 8 \
+  "$WORK/baseA.bin" "$WORK/patchA_ca.tmd" "$O" "$((SLOT + 4))"
+
 # The slot is read back and compared with the target digest before the flip.
 for c in target-digest:INTEGRITY target-too-big:PARAM; do
   "$PY" "$HERE/craft_patch.py" "${c%%:*}" "$WORK/baseA.bin" "$WORK/bad.tmd" "$SLOT"

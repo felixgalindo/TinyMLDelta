@@ -10,6 +10,9 @@ bad record or header field, named by the case:
     copy-wrap       COPY/ADD COPY whose source offset + length wraps
     add-wrap        COPY/ADD ADD whose length runs far past the end of the patch
     target-too-big  target_len larger than the slot
+    copy-past-slot  COPY/ADD COPY records that run past the end of the slot
+    add-past-slot   COPY/ADD COPY records up to 32 bytes short of the slot end,
+                    then an ADD that runs 32 bytes past it
     target-digest   positional patch with no chunks and a wrong target digest
     target-digest-copyadd
                     COPY/ADD patch that copies the base, with a wrong target digest
@@ -79,6 +82,21 @@ def craft(case: str, base: bytes, slot: int) -> bytes:
         crc = struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF)
         body = struct.pack("<BBI", OP_ADD, ENC_RAW, WRAP - 16) + crc + data
         return header(base, 1, len(base), FLAG_COPYADD) + body
+    if case == "copy-past-slot":
+        n = slot // len(base) + 1  # one COPY of the whole base more than fits
+        body = struct.pack("<BII", OP_COPY, 0, len(base)) * n
+        return header(base, n, len(base), FLAG_COPYADD) + body
+    if case == "add-past-slot":
+        records = []
+        cursor = 0
+        while cursor < slot - 32:
+            n = min(len(base), slot - 32 - cursor)
+            records.append(struct.pack("<BII", OP_COPY, 0, n))
+            cursor += n
+        data = b"\xa5" * 64
+        crc = struct.pack("<I", zlib.crc32(data) & 0xFFFFFFFF)
+        records.append(struct.pack("<BBI", OP_ADD, ENC_RAW, len(data)) + crc + data)
+        return header(base, len(records), len(base), FLAG_COPYADD) + b"".join(records)
     if case == "target-too-big":
         return header(base, 0, slot + 4)
     if case == "target-digest":
