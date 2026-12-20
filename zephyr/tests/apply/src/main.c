@@ -174,6 +174,10 @@ ZTEST(tinymldelta_apply, test_layout_comes_from_the_devicetree) {
   zassert_equal(L->slotB.addr, FIXED_PARTITION_OFFSET(tmd_slot_b));
   zassert_equal(L->slotA.size, FIXED_PARTITION_SIZE(tmd_slot_a));
   zassert_equal(L->write_block, flash_area_align(tmd_zephyr_slot_area(0)));
+  /* 8 on native_sim (zephyr/dts/tmd_native_sim.dtsi), 4 on the nRF52840: the
+   * tests above write whole blocks, padded, as the core must. */
+  zassert_true(L->write_block > 1u,
+               "the flash writes single bytes: alignment is untested");
 }
 
 static void report(const char* line) { printk("  %s\n", line); }
