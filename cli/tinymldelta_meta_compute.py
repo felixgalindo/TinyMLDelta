@@ -36,6 +36,22 @@ def _hash_list_u32(items: List[int]) -> int:
     return h & 0xFFFFFFFF
 
 
+def _builtin_code(op_code) -> int:
+    """An operator code's builtin code as TFLite reads it (GetBuiltinCode() in
+    tensorflow/lite/schema/schema_utils.cc): the larger of builtin_code and
+    deprecated_builtin_code. Converters before TF 2.4 set only the deprecated
+    int8 field; later ones set both, the deprecated one capped at 127. The
+    tflite package's BuiltinCode() returns the deprecated field whenever
+    builtin_code is below 127, so it reads 0 for a code set only in
+    builtin_code: this reads the field itself."""
+    import flatbuffers
+
+    tab = op_code._tab  # the generated accessors' table; builtin_code is field 10
+    o = tab.Offset(10)
+    code = tab.Get(flatbuffers.number_types.Int32Flags, o + tab.Pos) if o else 0
+    return max(int(code), int(op_code.DeprecatedBuiltinCode()))
+
+
 def _dtype_size(tensor_type: int) -> int:
     table = {
         0: 4,
@@ -99,9 +115,7 @@ def _collect_model_info(
 
     builtin_codes = []
     for i in range(model.OperatorCodesLength()):
-        op_code = model.OperatorCodes(i)
-        builtin = op_code.BuiltinCode()
-        builtin_codes.append(int(builtin) & 0xFFFF)
+        builtin_codes.append(_builtin_code(model.OperatorCodes(i)) & 0xFFFF)
     opset_hash = _hash_list_u32(builtin_codes)
 
     sg = model.Subgraphs(0)
@@ -141,9 +155,9 @@ def opset_list_from_tflite(path: str) -> List[Tuple[int, int]]:
     """(builtin code, version) of each operator a .tflite file uses.
 
     One entry per code, at the newest version the model lists it with, in
-    increasing code order. Codes are read as TFLite reads them: the tflite
-    package's BuiltinCode() falls back to the deprecated field that older
-    converters set. Raises RuntimeError when the tflite package is missing.
+    increasing code order. Codes are read as TFLite reads them
+    (_builtin_code()). Raises RuntimeError when the tflite package is
+    missing.
     """
     if not _TFLITE_OK:
         raise RuntimeError("TFLite schema not available. Install: pip install tflite")
@@ -152,7 +166,7 @@ def opset_list_from_tflite(path: str) -> List[Tuple[int, int]]:
     newest: Dict[int, int] = {}
     for i in range(model.OperatorCodesLength()):
         op_code = model.OperatorCodes(i)
-        code = int(op_code.BuiltinCode())
+        code = _builtin_code(op_code)
         newest[code] = max(int(op_code.Version()), newest.get(code, 0))
     return sorted(newest.items())
 

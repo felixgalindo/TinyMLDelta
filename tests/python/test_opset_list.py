@@ -118,6 +118,31 @@ def test_derived_list_one_entry_per_code_at_its_newest_version(tmp_path):
 
 
 @needs_tflite
+def test_derived_list_reads_a_code_set_only_in_builtin_code(tmp_path):
+    """TFLite reads the larger of builtin_code and the deprecated field, so a
+    writer that sets only builtin_code below 127 means that code, not 0."""
+    target = tmp_path / "t.tflite"
+    target.write_bytes(tiny_tflite([(0, 3, 4), (9, 9, 1)]))
+    res, out = run(tmp_path, target, "--opset-list")
+    assert res.returncode == 0, res.stderr
+    assert entries(tlvs(out.read_bytes())[OPSET_LIST]) == [(3, 4), (9, 1)]
+
+
+@needs_tflite
+def test_operator_hash_reads_codes_as_the_list_does(tmp_path):
+    """OPSET_HASH and OPSET_LIST name the same operators: a code set in
+    builtin_code only, in the deprecated field only, or in both hashes the
+    same."""
+    mc = importlib.import_module("tinymldelta_meta_compute")
+    hashes = set()
+    for fields in [(3, 3, 1), (0, 3, 1), (3, 0, 1)]:
+        path = tmp_path / f"m{len(hashes)}.tflite"
+        path.write_bytes(tiny_tflite([fields]))
+        hashes.add(mc.compute_from_tflite(str(path))[1])
+    assert len(hashes) == 1, hashes
+
+
+@needs_tflite
 def test_derived_list_of_a_converted_model(tmp_path):
     res, out = run(tmp_path, POSIX_TARGET, "--opset-list")
     assert res.returncode == 0, res.stderr
