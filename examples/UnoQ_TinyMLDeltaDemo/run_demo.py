@@ -143,7 +143,7 @@ def run_training(adb: str) -> str:
 
     # Count samples
     with open(CSV_FILE) as f:
-        lines = [l for l in f if l.strip() and l[0].isdigit()]
+        lines = [line for line in f if line.strip() and line[0].isdigit()]
     ok(f"Captured {len(lines)} samples → training_data.csv")
     return CSV_FILE
 
@@ -190,7 +190,7 @@ def run_update(adb: str, patch_path: str) -> None:
 
     # Push normalization config (z-score mean/std from training)
     if os.path.exists(CONFIG_FILE):
-        info(f"Pushing model_config.json ...")
+        info("Pushing model_config.json ...")
         subprocess.run([adb, "push", CONFIG_FILE, f"{REMOTE_DIR}/model_config.json"],
                        capture_output=True, check=True)
 
