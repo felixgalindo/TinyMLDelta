@@ -560,7 +560,10 @@ def derive_metadata(
 
 
 def describe_metadata(
-    values: Dict[str, int], explicit: AbstractSet[str], derived: Dict[str, int], why_none: str
+    values: Dict[str, Optional[int]],
+    explicit: AbstractSet[str],
+    derived: Dict[str, int],
+    why_none: str,
 ) -> str:
     """What encode_metadata(**values) writes, one TLV per line, and where each
     value came from: given on the command line (the names in `explicit`) or
@@ -568,7 +571,7 @@ def describe_metadata(
     lines = []
     for name, _tag, label, as_hex in META_FIELDS:
         v = values[name]
-        if v <= 0:
+        if v is None:
             continue
         shown = f"0x{v:08x}" if as_hex else str(v)
         if name in explicit:
@@ -626,18 +629,46 @@ def parse_metadata(meta: bytes) -> Dict[int, bytes]:
     return out
 
 
-def encode_metadata(req_arena: int, tflm_abi: int, opset_hash: int, io_hash: int) -> bytes:
-    """The metadata TLVs for these values; a value of 0 leaves its TLV out."""
+def encode_metadata(
+    req_arena: Optional[int] = None,
+    tflm_abi: Optional[int] = None,
+    opset_hash: Optional[int] = None,
+    io_hash: Optional[int] = None,
+) -> bytes:
+    """The metadata TLVs for these values; None leaves a TLV out, and 0 is
+    written like any other value. Raises ValueError for a value that does not
+    fit its field, rather than truncate it."""
+    values = {
+        "req_arena": req_arena,
+        "tflm_abi": tflm_abi,
+        "opset_hash": opset_hash,
+        "io_hash": io_hash,
+    }
     meta = bytearray()
-    if req_arena > 0:
-        meta += tlv(TMD_META_REQ_ARENA_BYTES, struct.pack("<I", int(req_arena)))
-    if tflm_abi > 0:
-        meta += tlv(TMD_META_TFLM_ABI, struct.pack("<H", int(tflm_abi & 0xFFFF)))
-    if opset_hash > 0:
-        meta += tlv(TMD_META_OPSET_HASH, struct.pack("<I", int(opset_hash & 0xFFFFFFFF)))
-    if io_hash > 0:
-        meta += tlv(TMD_META_IO_HASH, struct.pack("<I", int(io_hash & 0xFFFFFFFF)))
+    for name, tag, label, _as_hex in META_FIELDS:
+        v = values[name]
+        if v is None:
+            continue
+        width = META_VALUE_LEN[tag]
+        if not 0 <= v < 1 << (8 * width):
+            raise ValueError(f"{label} {v} does not fit in {8 * width} bits")
+        meta += tlv(tag, int(v).to_bytes(width, "little"))
     return bytes(meta)
+
+
+def _uint_arg(bits: int) -> Callable[[str], int]:
+    """An argparse type: an integer (decimal, or 0x hex) that fits in `bits`."""
+
+    def parse(text: str) -> int:
+        try:
+            v = int(text, 0)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
+        if not 0 <= v < 1 << bits:
+            raise argparse.ArgumentTypeError(f"{text} does not fit in {bits} bits")
+        return v
+
+    return parse
 
 
 # --------------------------------------------------------------------------- #
@@ -944,25 +975,25 @@ def _build_parser() -> argparse.ArgumentParser:
     # Explicit values (take precedence over derived ones)
     ap.add_argument(
         "--req-arena",
-        type=int,
+        type=_uint_arg(32),
         default=None,
         help="required tensor arena bytes for target model (u32)",
     )
     ap.add_argument(
         "--tflm-abi",
-        type=int,
+        type=_uint_arg(16),
         default=None,
         help="TFLite schema version of the target model (u16)",
     )
     ap.add_argument(
         "--opset-hash",
-        type=lambda x: int(x, 0),
+        type=_uint_arg(32),
         default=None,
         help="required opset hash (u32, e.g. 0x1234abcd)",
     )
     ap.add_argument(
         "--io-hash",
-        type=lambda x: int(x, 0),
+        type=_uint_arg(32),
         default=None,
         help="I/O shape/type hash (u32)",
     )
@@ -1027,7 +1058,8 @@ def main(argv: Optional[List[str]] = None) -> None:
         "opset_hash": args.opset_hash,
         "io_hash": args.io_hash,
     }
-    values = {k: v if v is not None else derived.get(k, 0) for k, v in given.items()}
+    # A derived 0 means the model did not give a value; an explicit 0 is written.
+    values = {k: v if v is not None else (derived.get(k) or None) for k, v in given.items()}
     explicit = {k for k, v in given.items() if v is not None}
     meta = encode_metadata(**values)
 

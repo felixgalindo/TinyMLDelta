@@ -358,6 +358,7 @@ def test_old_copyadd_is_rejected(tmp_path):
 # Each is rejected by the core with TMD_STATUS_ERR_HDR (tmd_parse_meta).
 BAD_META = [
     (b"\x01\x02\x00\x10", "wrong length"),  # REQ_ARENA_BYTES is u32, not 2 bytes
+    (b"\x02\x03\x03\x00\x00", "wrong length"),  # TFLM_ABI is u16, not 3 bytes
     (b"\x02\x02\x03\x00" * 2, "repeated"),  # TFLM_ABI twice
     (b"\x02\x02\x03\x00\x05", "truncated"),  # ends inside a TLV header
     (b"\x05\x04\x01\x02", "truncated"),  # a value that runs past meta_len

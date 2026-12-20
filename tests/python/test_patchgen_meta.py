@@ -175,11 +175,42 @@ def test_unreadable_tflite_model_stops_patchgen(tmp_path, monkeypatch):
 
 
 def test_report_marks_explicit_values_as_given():
-    """An explicit value is reported as given even when it equals the derived one."""
-    derived = {"req_arena": 100, "tflm_abi": 3, "opset_hash": 5, "io_hash": 0}
-    values = {"req_arena": 100, "tflm_abi": 3, "opset_hash": 0, "io_hash": 0}
+    """An explicit value is reported as given even when it equals the derived
+    one, and an explicit 0 is written like any other value."""
+    derived = {"req_arena": 100, "tflm_abi": 3, "opset_hash": 5}
+    values = {"req_arena": 100, "tflm_abi": 3, "opset_hash": 0, "io_hash": None}
     lines = pg.describe_metadata(values, {"req_arena", "opset_hash"}, derived, "").splitlines()
-    assert lines[0] == "Metadata (10 bytes):"
+    assert lines[0] == "Metadata (16 bytes):"
     assert "REQ_ARENA_BYTES" in lines[1] and lines[1].endswith("given")
     assert "TFLM_ABI" in lines[2] and lines[2].endswith("from the model")
-    assert len(lines) == 3  # OPSET_HASH given as 0 and IO_HASH 0: not written
+    assert "OPSET_HASH" in lines[3] and "0x00000000" in lines[3] and lines[3].endswith("given")
+    assert len(lines) == 4  # IO_HASH: neither given nor derived, not written
+
+
+def test_explicit_zero_is_written(tmp_path):
+    res, out = run(tmp_path, BASE, TARGET, "--no-meta", "--tflm-abi", "0", "--opset-hash", "0")
+    assert res.returncode == 0, res.stderr
+    assert tlvs(out.read_bytes()) == {ABI: bytes(2), OPSET: bytes(4)}
+
+
+@pytest.mark.parametrize(
+    "opt,value",
+    [
+        ("--tflm-abi", "65536"),
+        ("--tflm-abi", "65539"),
+        ("--req-arena", "4294967296"),
+        ("--opset-hash", "0x100000000"),
+        ("--io-hash", "-1"),
+    ],
+)
+def test_value_that_does_not_fit_its_field_is_an_error(tmp_path, opt, value):
+    """Not truncated: ABI 65539 would become 3, which passes a check it should fail."""
+    res, out = run(tmp_path, BASE, TARGET, "--no-meta", opt, value)
+    assert res.returncode == 2, res.stdout
+    assert f"argument {opt}: {value} does not fit" in res.stderr
+    assert not out.exists()
+
+
+def test_encode_metadata_refuses_a_value_that_does_not_fit():
+    with pytest.raises(ValueError, match="TFLM_ABI 65539 does not fit in 16 bits"):
+        pg.encode_metadata(tflm_abi=65539)
