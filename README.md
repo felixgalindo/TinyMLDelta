@@ -59,6 +59,7 @@ and fails any build over its budgets in `tests/size/budget.txt`.
 | defaults: COPY/ADD, RAW and RLE, CRC32, logging off | 1,904 B | 9 B | 0 B | 1,360 B | none |
 | defaults + LZ4 | 2,296 B | 9 B | 4,096 B | 1,360 B | `-DTMD_FEAT_LZ4TINY=1` |
 | COPY/ADD and positional chunks | 2,440 B | 9 B | 0 B | 1,360 B | `-DTMD_FEAT_LEGACY_CHUNKS=1` |
+| LZ4 and positional chunks | 2,884 B | 9 B | 4,096 B | 1,480 B | `-DTMD_FEAT_LZ4TINY=1 -DTMD_FEAT_LEGACY_CHUNKS=1` |
 | positional chunks only | 1,356 B | 9 B | 0 B | 1,296 B | `-DTMD_FEAT_COPYADD=0 -DTMD_FEAT_LEGACY_CHUNKS=1` |
 | logging on | 2,920 B | 2,007 B | 0 B | 1,368 B | `-DTMD_FEAT_LOG=1` |
 
