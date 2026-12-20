@@ -109,8 +109,9 @@ built without CRC32 (`TMD_NO_CHECK`, for testing) skips the whole-patch CRC and
 both digests.
 
 The Python reference applier (`tests/python/applier.py`) checks the patch in
-the same order, leaving out the signature, the metadata (it skips the TLVs
-without parsing them) and slot sizes, which belong to the device.
+the same order. It checks the metadata's framing as the core does, and leaves
+out the signature, the guardrail comparisons and slot sizes, which belong to
+the device.
 
 ### PatchGen
 
