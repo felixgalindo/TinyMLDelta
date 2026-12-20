@@ -1,0 +1,17 @@
+# C and C++ style for runtime/, tests/c/ and new example code.
+#
+# Chosen to stay close to the existing core style (2-space indent, attached
+# braces, `type* name`) so the one-time reformat stays small. Format with
+#   clang-format -i <files>
+# using the version pinned in tests/requirements-lint.txt.
+BasedOnStyle: Google
+ColumnLimit: 90
+DerivePointerAlignment: false
+PointerAlignment: Left
+SortIncludes: Never
+AlignEscapedNewlines: DontAlign
+AllowShortBlocksOnASingleLine: Always
+AlignConsecutiveMacros: AcrossComments
+AlignTrailingComments:
+  Kind: Leave
+ReflowComments: Never

@@ -38,21 +38,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
-      - run: python -m pip install lz4
+      - run: python -m pip install lz4 tflite
+      # -fno-sanitize-recover=all makes a UBSan report fail the job, not just print.
       - name: Build + run under ASan/UBSan
         env:
-          SAN_C: "-std=c99 -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
-          SAN_CXX: "-std=c++11 -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1"
+          SAN_C: "-std=c99 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1"
+          SAN_CXX: "-std=c++11 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1"
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
         run: |
           set -e
-          ${{ matrix.cc }} $SAN_C -I runtime/include -o /tmp/tmd_unit tests/c/unit_tests.c
-          /tmp/tmd_unit
-          for ex in capability_envelope io_schema; do
-            make -C examples/$ex CC=${{ matrix.cc }} CFLAGS="$SAN_C" test
+          CFLAGS="$SAN_C" tests/c/run_unit_tests.sh
+          for ex in capability_envelope io_schema posix; do
+            make -C examples/$ex CFLAGS="-Wall -Wextra $SAN_C" test
             make -C examples/$ex clean
           done
-          CC=${{ matrix.cc }} CXX=${{ matrix.cxx }} \
-            CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_core_tests.sh
+          CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_core_tests.sh
+          CFLAGS="$SAN_C" CXXFLAGS="$SAN_CXX" tests/c/run_fault_tests.sh
 
   c-valgrind:
     name: C tests under valgrind
@@ -62,40 +64,113 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: sudo apt-get update && sudo apt-get install -y valgrind
-      - run: python -m pip install lz4
-      - name: Examples + core under valgrind
+      - run: python -m pip install lz4 tflite
+      - name: Unit tests, examples, core and fault tests under valgrind
         env:
           RUNNER: "valgrind --error-exitcode=1 --leak-check=full --errors-for-leak-kinds=definite -q"
         run: |
           set -e
-          for ex in capability_envelope io_schema; do
+          tests/c/run_unit_tests.sh
+          for ex in capability_envelope io_schema posix; do
             make -C examples/$ex test     # RUNNER wraps the binary
             make -C examples/$ex clean
           done
           tests/c/run_core_tests.sh
+          tests/c/run_fault_tests.sh
 
   c-coverage:
-    name: C core coverage (gcov/lcov)
+    name: C core coverage (gcovr)
+    runs-on: ubuntu-latest
+    env:
+      # Minimum core line coverage. Raised to 90 once the core rewrite
+      # (roadmap M1) lands; see CONTRIBUTING.md.
+      TMD_COVERAGE_FLOOR: "70"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: python -m pip install lz4 tflite gcovr==8.4
+      - name: Run unit, core and fault tests with coverage instrumentation
+        env:
+          CFLAGS: "-std=c99 -O0 -g --coverage"
+          CXXFLAGS: "-std=c++11 -O0 -g --coverage"
+          BUILD_DIR: ${{ github.workspace }}/covbuild
+        run: |
+          set -e
+          tests/c/run_unit_tests.sh
+          tests/c/run_core_tests.sh
+          tests/c/run_fault_tests.sh
+      - name: Core line coverage (fails below the floor)
+        run: |
+          mkdir -p cov-html
+          gcovr --root . --filter 'runtime/src/' --print-summary \
+            --fail-under-line "$TMD_COVERAGE_FLOOR" \
+            --html-details cov-html/index.html covbuild
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c-core-coverage
+          path: cov-html
+
+  lint:
+    name: Lint and static analysis
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
-      - run: sudo apt-get update && sudo apt-get install -y lcov
-      - run: python -m pip install lz4
-      - name: Run core test with coverage instrumentation
+      - run: python -m pip install -r tests/requirements-lint.txt
+      - run: sudo apt-get update && sudo apt-get install -y cppcheck
+      - name: ruff, mypy, clang-tidy, cppcheck
+        run: REQUIRE_ALL=1 tests/lint/run_lint.sh
+
+  c-32bit:
+    name: C tests, 32-bit (-m32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib g++-multilib
+      - run: python -m pip install lz4 tflite
+      - name: Unit, core and fault tests with a 32-bit size_t
         env:
-          CFLAGS: "-std=c99 -O0 -g --coverage"
-          CXXFLAGS: "-std=c++11 -O0 -g --coverage"
-          BUILD_DIR: ${{ github.workspace }}/covbuild
-        run: tests/c/run_core_tests.sh
-      - name: Collect core coverage
+          CFLAGS: "-m32 -O1 -g"
+          CXXFLAGS: "-m32 -O1 -g"
         run: |
-          lcov --capture --directory covbuild --output-file coverage.info
-          lcov --extract coverage.info '*/runtime/src/*' --output-file core.info
-          lcov --list core.info
-          genhtml core.info --output-directory cov-html
+          set -e
+          tests/c/run_unit_tests.sh
+          tests/c/run_core_tests.sh
+          tests/c/run_fault_tests.sh
+
+  size:
+    name: Cortex-M4 cross-compile and code-size budget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
+      - run: python -m pip install pytest
+      - name: Sizes within tests/size/budget.txt
+        run: tests/size/measure_size.sh --check
+      - name: Budget check tests
+        run: python -m pytest tests/python/test_size_budget.py -q
+
+  fuzz:
+    name: Fuzz the apply entry point (libFuzzer, 60 s)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: python -m pip install lz4 tflite
+      - name: Fuzz from the seed corpus under ASan and UBSan
+        env:
+          FUZZ_DIR: ${{ github.workspace }}/fuzz-out
+        run: tests/fuzz/run_fuzz.sh 60
       - uses: actions/upload-artifact@v4
+        if: failure()
         with:
-          name: c-core-coverage
-          path: cov-html
+          name: fuzz-crash
+          path: fuzz-out/crash-*
