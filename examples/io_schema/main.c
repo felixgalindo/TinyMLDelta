@@ -28,7 +28,7 @@ int main(void) {
     tmd_tensor_contract_t tensors;
     tmd_schema_result_t expect;
   } cases[] = {
-    /* 1) baseline KWS classifier, v2 — accepted */
+    /* 1) baseline KWS classifier, COPY/ADD — accepted */
     {"baseline v2",
      {2, 49,10,1, DT_INT8, PRE_MFCC, 0,0, 0, TASK_CLASSIFY, 4,
       {"silence","unknown","yes","no"}, 0.0f},
