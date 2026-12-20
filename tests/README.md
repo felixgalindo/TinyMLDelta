@@ -26,10 +26,10 @@ can be reproduced locally.
 | `c/common.sh` | Shared compiler settings and the strict warning set |
 | `lint/run_lint.sh` | Format check (clang-format, ruff format), ruff, mypy, clang-tidy and cppcheck |
 | `size/measure_size.sh` | Core code size and peak stack on Cortex-M4 per feature configuration; `--check` fails over `size/budget.txt` |
-| `size/stack_usage.py` | Peak stack from gcc's call graph (`-fcallgraph-info=su`): the deepest path from each entry point; fails on recursion or a frame that is not static |
+| `size/stack_usage.py` | Peak stack from gcc's call graph (`-fcallgraph-info=su`): the deepest path from each entry point; fails on recursion, a frame that is not static, or a defined function whose frame size it cannot read |
 | `size/budget.txt` | The largest allowed code size of each configuration (2,048 B for the defaults and 2,560 B with LZ4, and for the others a multiple of 256 B with 11% to 18% headroom over their size when the budget was set) and its largest allowed peak stack |
 | `python/test_size_budget.py` | The budget check: within the committed budgets, over the code or the stack budget, a configuration without either, an unknown one, a stack without a bound, a missing size tool, and a malformed budget file (needs `arm-none-eabi-gcc`) |
-| `python/test_stack_usage.py` | The peak-stack sum on small call graphs, one rule each (deepest path, calls not counted, recursion, dynamic frames, a missing entry), then on the core (needs `arm-none-eabi-gcc`) |
+| `python/test_stack_usage.py` | The peak-stack sum on small call graphs, one rule each (deepest path, calls not counted, recursion, dynamic frames, an unreadable frame size, a missing entry), then on the core (needs `arm-none-eabi-gcc`) |
 | `python/test_diagrams.py` | The diagrams in `docs/diagrams/`: one `.drawio.svg` per diagram, with an uncompressed embedded source, plain-text labels and a white background, each shown in the README or a document; the wire-format diagram's numbers against PatchGen and `tinymldelta_internal.h`; the apply-flow diagram's statuses against those the core returns, step by step for the digest checks and the build |
 | `python/test_readme_numbers.py` | The README's numbers: its patch-size table, the model and metadata sizes its prose gives and the demo output it shows, against PatchGen on the committed `examples/modelgen/` models (needs `tflite`); that `make_models.py` reproduces those models (needs the TensorFlow version `examples/modelgen/README.md` names); and its footprint table (code, data and peak stack) against `measure_size.sh` when the compiler is the version the README names (`README_FOOTPRINT_REQUIRED=1` makes another version a failure) |
 | `fuzz/fuzz_apply.cpp` | libFuzzer target on the apply entry points (NOR port, default features and LZ4). Input: options, base, patch; an option recomputes the trailer CRC, and another also applies the patch through `tmd_apply()` from a staged source. Aborts on a failed slot check, a flash call the port refused, an unknown status, a success whose slot does not match the target digest, a staged read outside the patch, or a staged apply that ends differently from the apply from memory |
@@ -46,13 +46,13 @@ exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
 POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
-Current counts: 192 pytest, 103 C unit checks, 230 C integration cases, 32 fault
+Current counts: 193 pytest, 103 C unit checks, 230 C integration cases, 32 fault
 checks (20,882 corrupt patches and 160 power-loss cases), 56 fuzz seeds replayed,
 19 conformance cases, 3 example self-tests. Counted with the `lz4` and `tflite` packages and
-`arm-none-eabi-gcc` installed; without the compiler the 16 budget tests and the
-README footprint test skip, and the footprint test also skips unless the
-compiler is arm-none-eabi-gcc 14.2.1, as in CI. The model test runs only with
-TensorFlow 2.21.0, which CI does not install.
+`arm-none-eabi-gcc` installed; without the compiler the 16 budget tests, the
+core's peak-stack test and the README footprint test skip, and the footprint
+test also skips unless the compiler is arm-none-eabi-gcc 14.2.1, as in CI.
+The model test runs only with TensorFlow 2.21.0, which CI does not install.
 
 ## Run locally
 

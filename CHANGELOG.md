@@ -14,7 +14,9 @@ and releases will be tagged with a stated wire-format compatibility policy
   summed from gcc's `-fcallgraph-info=su` by `tests/size/stack_usage.py`, in
   the README's footprint table, and `tests/size/budget.txt` gives each build a
   stack budget. A stack with no bound (recursion, or a frame that is not
-  static) fails the check.
+  static or cannot be read) fails the check. A new build, LZ4 with
+  positional chunks, is the deepest. CI's size job also runs the
+  stack-measurement tests.
 - `tmd_apply()` and `tmd_patch_src_t` (roadmap 4.2): the core reads the patch
   through a callback, a `TMD_READ_SZ` (default 64 B) buffer at a time, so a
   patch can be applied from a flash partition or a file without holding it in
