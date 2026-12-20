@@ -29,7 +29,7 @@ exits non-zero on any unexpected result, and `run_all.sh` and CI run them. The
 POSIX self-test applies a patch and its reverse to a temporary flash image and
 checks the slot marker after each.
 
-Current counts: 74 pytest, 34 C unit checks, 84 C integration cases, 3 example
+Current counts: 76 pytest, 34 C unit checks, 84 C integration cases, 3 example
 self-tests.
 
 ## Run locally

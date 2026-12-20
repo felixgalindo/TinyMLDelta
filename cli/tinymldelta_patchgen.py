@@ -743,7 +743,7 @@ def main() -> None:
     ap.add_argument(
         "--lz4",
         action="store_true",
-        help="enable LZ4 chunk encoding (device needs TMD_FEAT_LZ4TINY)",
+        help="enable LZ4 chunk encoding (needs the lz4 package; device needs TMD_FEAT_LZ4TINY)",
     )
     ap.add_argument(
         "--lz4-window",
@@ -798,6 +798,8 @@ def main() -> None:
     )
 
     args = ap.parse_args()
+    if args.lz4 and lz4_compress is None:
+        ap.error("--lz4 needs the lz4 package (pip install lz4)")
     if args.format == "copyadd" and args.algo != "crc32":
         ap.error("--format copyadd needs --algo crc32: its digests and trailer are CRC-32")
     if args.lz4_window < 1:
@@ -853,12 +855,7 @@ def main() -> None:
 
     # 3) The COPY/ADD format: COPY/ADD records, compressed ADD payloads.
     if args.format == "copyadd":
-        use_lz4 = args.lz4 and lz4_compress is not None
-        if args.lz4 and not use_lz4:
-            print(
-                "[TinyMLDelta] Warning: --lz4 requested but the lz4 package is "
-                "unavailable; ADD payloads use RAW/RLE."
-            )
+        use_lz4 = bool(args.lz4)
         records = write_records_patch(
             args.out,
             base,
@@ -927,12 +924,7 @@ def main() -> None:
     #    The chunk `len` field is uint16, so a single encoded payload may not
     #    exceed 65535 bytes. Split large diff regions into <=64 KB sub-chunks
     #    (each written contiguously at off + sub-offset) before encoding.
-    use_lz4 = args.lz4 and lz4_compress is not None
-    if args.lz4 and lz4_compress is None:
-        print(
-            "[TinyMLDelta] Warning: --lz4 requested but the lz4 package is "
-            "unavailable; falling back to RAW/RLE."
-        )
+    use_lz4 = bool(args.lz4)
     # When LZ4 is on, split to the LZ4 window so each block fits the device's
     # decode buffer; otherwise split to the uint16 chunk-length cap.
     split_win = min(args.lz4_window, MAX_CHUNK_LEN) if use_lz4 else MAX_CHUNK_LEN

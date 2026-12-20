@@ -300,6 +300,29 @@ def test_copyadd_needs_crc32(tmp_path):
     assert not (tmp_path / "p.tmd").exists()
 
 
+# Runs PatchGen with the lz4 package hidden, as on a machine without it.
+_NO_LZ4 = (
+    "import runpy, sys; sys.modules['lz4'] = None; sys.modules['lz4.block'] = None; "
+    "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+)
+
+
+@pytest.mark.parametrize("fmt", ["positional", "copyadd"])
+def test_lz4_without_the_package_is_an_error(tmp_path, fmt):
+    (tmp_path / "b").write_bytes(bytes(100))
+    (tmp_path / "t").write_bytes(bytes(99) + b"\x01")
+    out = tmp_path / "p.tmd"
+    res = subprocess.run(
+        [sys.executable, "-c", _NO_LZ4, PATCHGEN, str(tmp_path / "b"), str(tmp_path / "t")]
+        + [str(out), "--format", fmt, "--lz4"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert "--lz4 needs the lz4 package" in res.stderr
+    assert not out.exists()
+
+
 @pytest.mark.parametrize("extra", [[], ["--copy-add"]], ids=["positional", "copyadd"])
 def test_format_positional_is_the_default(make_patch, extra):
     """`--format positional` writes the same bytes as no `--format`, for both
